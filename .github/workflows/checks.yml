@@ -14,3 +14,68 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -B -m unittest discover -s tests -v
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/qa"
+          source "$RUNNER_TEMP/qa/bin/activate"
+          python -m pip install build ruff==0.17.7
+          ruff check .
+          ruff format --check .
+          python -m build
+          python -B -m integration.distribution dist
+          wheel=(dist/*.whl)
+          python -m pip install "${wheel[0]}[mcp]"
+          mkdir "$RUNNER_TEMP/unpacked"
+          tar -xzf dist/*.tar.gz -C "$RUNNER_TEMP/unpacked" --strip-components=1
+          (cd "$RUNNER_TEMP/unpacked" && python -B -m unittest discover -s tests -v)
+          python -B -m unittest discover -s integration -p 'mcp*.py' -v
+          (cd "$RUNNER_TEMP" && playrelay --help)
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld
+          python3 -m venv "$RUNNER_TEMP/qa"
+          source "$RUNNER_TEMP/qa/bin/activate"
+          python -m pip install playwright==1.66.0 'Pillow>=11'
+          python -m playwright install --with-deps chromium
+          python -B -m unittest integration.viewport_test -v
+          python -B examples/browser/build.py "$RUNNER_TEMP/garden.html"
+          python -B examples/browser/test_browser.py "$RUNNER_TEMP/garden.html"
+          python -B -m integration.viewer
+
+  bevy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      MANIFEST: adapters/bevy/Cargo.toml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: |
+          cargo fmt --manifest-path "$MANIFEST" --all -- --check
+          cargo test --manifest-path "$MANIFEST" --locked --features development --all-targets
+          cargo clippy --manifest-path "$MANIFEST" --locked --features development --all-targets -- -D warnings
+          cargo build --manifest-path "$MANIFEST" --locked --features development --example courier
+          python3 -B -m integration.bevy --binary adapters/bevy/target/debug/examples/courier
+          cargo check --manifest-path "$MANIFEST" --release --locked
+
+  godot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: |
+          archive=Godot_v4.8-stable_linux.x86_64.zip
+          curl -fsSL --retry 2 -o "$archive" "https://github.com/godotengine/godot/releases/download/4.8-stable/$archive"
+          echo "df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893  $archive" | sha256sum --check
+          unzip -q "$archive" -d "$RUNNER_TEMP"
+          python3 -B -m integration.godot --binary "$RUNNER_TEMP/${archive%.zip}"

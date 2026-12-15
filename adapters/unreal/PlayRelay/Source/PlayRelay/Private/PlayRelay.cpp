@@ -1,0 +1,401 @@
+#include "PlayRelay.h"
+
+#include "Dom/JsonValue.h"
+#include "HAL/PlatformTime.h"
+#include "Misc/CommandLine.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
+#include "RelayChannel.h"
+#include "RelayEvents.h"
+#include "RelayLab.h"
+#include "RelayMechanics.h"
+#include "RelayProfile.h"
+#include "RelayVideo.h"
+
+namespace PlayRelay
+{
+enum class EDriver { Agent, Remote, Local };
+
+static FObject Success(FObject Payload)
+{
+    auto Out = MakeShared<FJsonObject>();
+    Out->SetObjectField(TEXT("result"), Payload);
+    return Out;
+}
+
+static FObject Error(const FString& Code, FObject Details = MakeShared<FJsonObject>())
+{
+    auto Out = MakeShared<FJsonObject>();
+    auto Failure = MakeShared<FJsonObject>();
+    Failure->SetStringField(TEXT("code"), Code);
+    Failure->SetObjectField(TEXT("details"), Details);
+    Out->SetObjectField(TEXT("error"), Failure);
+    return Out;
+}
+
+static bool ReadButtons(const FJsonObject& Args, uint8& Mask)
+{
+    static const TArray<FString> Names = {TEXT("up"), TEXT("down"), TEXT("left"), TEXT("right"),
+                                          TEXT("interact"), TEXT("menu"), TEXT("restart")};
+    const TArray<TSharedPtr<FJsonValue>>* Buttons;
+    if (!Args.TryGetArrayField(TEXT("keys"), Buttons))
+        return false;
+    Mask = 0;
+    for (const auto& Value : *Buttons)
+    {
+        FString Button;
+        int32 Index;
+        if (!Value->TryGetString(Button) || !Names.Find(Button, Index) || (Mask & (1 << Index)))
+            return false;
+        Mask |= 1 << Index;
+    }
+    return true;
+}
+
+class FSession::FImpl
+{
+public:
+    FImpl(FString Name, IWorld& InWorld, int32 Steps)
+        : Game(MoveTemp(Name)), World(InWorld), Rate(FMath::Clamp(Steps, 1, 240)) {}
+
+    FString Game;
+    IWorld& World;
+    int32 Rate;
+    FMechanics Mechanics;
+    FEvents Events;
+    FProfile Profile;
+    FChannel Channel;
+    TUniquePtr<FVideo> Video;
+    TUniquePtr<FLab> Lab;
+    int32 Speed = 1;
+    int64 Tick = 0;
+    int64 Sent = 0;
+    double Accumulator = 0;
+    EDriver Driver = EDriver::Local;
+    FString Lease;
+    uint8 Held = 0;
+    uint8 Pending = 0;
+    double Expires = 0;
+    bool bWaitForRelease = false;
+
+    FString DriverName() const { return Driver == EDriver::Agent ? TEXT("agent") : TEXT("human"); }
+
+    void Handoff(EDriver Next)
+    {
+        World.Cancel();
+        if (Lab)
+            Lab->OnAction({}, {}, {TEXT("cancelled"), {}, {}, {}});
+        if (Next != EDriver::Agent)
+        {
+            Speed = 1;
+            Accumulator = 0;
+        }
+        Held = Pending = 0;
+        Lease = FGuid::NewGuid().ToString(EGuidFormats::Digits);
+        Driver = Next;
+        Events.Append(Tick, {TEXT("handoff"), DriverName(), {}, {}});
+    }
+
+    void SetHeld(uint8 Mask)
+    {
+        Pending |= Mask & ~Held;
+        Held = Mask;
+    }
+
+    FObject Stamp(FObject Data = MakeShared<FJsonObject>()) const
+    {
+        Data->SetNumberField(TEXT("tick"), Tick);
+        Data->SetNumberField(TEXT("seq"), Events.Sequence());
+        Data->SetStringField(TEXT("driver"), DriverName());
+        return Data;
+    }
+
+    void Step()
+    {
+        const uint8 Input = Held | Pending;
+        ++Tick;
+        Events.Append(Tick, World.Step(Input));
+        if (Lab)
+            Lab->OnStep(Input);
+        Pending = 0;
+    }
+
+    void ResetLab()
+    {
+        if (Lab)
+        {
+            if (auto Failure = Lab->Pump(true); Failure && Channel.IsReady())
+                Channel.Send(Failure.ToSharedRef());
+            Lab.Reset();
+        }
+        Speed = 1;
+    }
+
+    TSharedPtr<FJsonObject> Develop(const FString& Op, const FJsonObject& Args, int64 Request, bool bOwns)
+    {
+        if (!Lab || !Channel.IsLab())
+            return Error(TEXT("unsupported"));
+        if ((Op == TEXT("pace") || Op == TEXT("step") || Op == TEXT("restore") || Op == TEXT("tune")) && !bOwns)
+            return Error(TEXT("stale_lease"));
+        if (Op == TEXT("pace"))
+        {
+            int32 NewSpeed;
+            if (!Args.TryGetNumberField(TEXT("speed"), NewSpeed) || NewSpeed < 0 || NewSpeed > 32)
+                return Error(TEXT("invalid_arguments"));
+            Speed = NewSpeed;
+            Accumulator = 0;
+            return Success(Stamp());
+        }
+        if (Op == TEXT("step"))
+        {
+            if (Speed != 0)
+                return Error(TEXT("not_paused"));
+            int32 Count;
+            if (!Args.TryGetNumberField(TEXT("ticks"), Count) || Count < 1 || Count > 600)
+                return Error(TEXT("invalid_arguments"));
+            while (Count--)
+                Step();
+            return Success(Stamp());
+        }
+        auto Data = MakeShared<FJsonObject>();
+        const FString Reason = Lab->Execute(Op, Args, Request, Data);
+        if (!Reason.IsEmpty())
+            return Error(Reason);
+        if (Op == TEXT("branch") || Op == TEXT("replay"))
+            return nullptr;
+        if (Op == TEXT("restore"))
+            Handoff(EDriver::Agent);
+        if (Op == TEXT("tune"))
+            Events.Append(Tick, {TEXT("rules_updated"), {}, {}, {}});
+        return Success(Stamp(Data));
+    }
+
+    TSharedPtr<FJsonObject> Dispatch(const FJsonObject& Message)
+    {
+        FString Op, Role, Credential;
+        const TSharedPtr<FJsonObject>* Params;
+        if (!Message.TryGetStringField(TEXT("op"), Op) || !Message.TryGetStringField(TEXT("role"), Role) ||
+            !Message.TryGetObjectField(TEXT("args"), Params))
+            return Error(TEXT("invalid_request"));
+        const FJsonObject& Args = **Params;
+        Args.TryGetStringField(TEXT("lease"), Credential);
+        const bool bPlayer = Role == TEXT("player");
+        const bool bHuman = Role == TEXT("human");
+        const bool bDebug = Role == TEXT("inspector") || Role == TEXT("developer");
+        if (!Lab && Channel.IsLab() && World.Simulation() && FParse::Param(FCommandLine::Get(), TEXT("PlayRelayLab")))
+            Lab = MakeUnique<FLab>(*World.Simulation(), Mechanics);
+        if (!bPlayer && !bHuman && !bDebug && Role != TEXT("spectator"))
+            return Error(TEXT("forbidden"));
+        if (Op == TEXT("describe"))
+        {
+            auto Info = Mechanics.Describe(Game, Rate);
+            TArray<TSharedPtr<FJsonValue>> Caps;
+            for (const TCHAR* Cap : {TEXT("play"), TEXT("events"), TEXT("takeover")})
+                Caps.Add(MakeShared<FJsonValueString>(Cap));
+            if (Video && Video->IsBound())
+                Caps.Add(MakeShared<FJsonValueString>(TEXT("frame")));
+            if (bDebug)
+                Caps.Add(MakeShared<FJsonValueString>(TEXT("profile")));
+            if (Lab && Role == TEXT("developer"))
+                for (const TCHAR* Cap : {TEXT("checkpoint"), TEXT("branch"), TEXT("record"), TEXT("replay"), TEXT("tune"), TEXT("pace")})
+                    Caps.Add(MakeShared<FJsonValueString>(Cap));
+            Info->SetArrayField(TEXT("capabilities"), MoveTemp(Caps));
+            return Success(Info);
+        }
+        if (Op == TEXT("observe"))
+        {
+            auto Snapshot = Stamp(World.Observe());
+            Snapshot->RemoveField(TEXT("lease"));
+            if ((bPlayer || Role == TEXT("developer")) && Driver == EDriver::Agent)
+                Snapshot->SetStringField(TEXT("lease"), Lease);
+            return Success(Snapshot);
+        }
+        if (Op == TEXT("events"))
+        {
+            int64 After;
+            if (!Args.TryGetNumberField(TEXT("after"), After) || After < 0 || After > Events.Sequence())
+                return Error(TEXT("invalid_cursor"));
+            return Success(Stamp(Events.After(After, bDebug)));
+        }
+        if (Op == TEXT("inspect") && bDebug)
+        {
+            auto Report = Stamp(World.Inspect());
+            Report->SetNumberField(TEXT("speed"), Speed);
+            if (Lab)
+            {
+                Report->SetNumberField(TEXT("revision"), Lab->Revision());
+                Report->SetBoolField(TEXT("recording"), Lab->IsRecording());
+                Report->SetBoolField(TEXT("simulating"), Lab->IsRunning());
+            }
+            return Success(Report);
+        }
+        if (Op == TEXT("profile") && bDebug)
+            return Success(Stamp(Profile.Report()));
+        if (Role == TEXT("developer"))
+            return Develop(Op, Args, static_cast<int64>(Message.GetNumberField(TEXT("id"))),
+                           Driver == EDriver::Agent && Lease == Credential);
+        if (bHuman)
+        {
+            if (Driver == EDriver::Local)
+                return Error(TEXT("local_control"));
+            if (Op == TEXT("takeover"))
+            {
+                Handoff(EDriver::Remote);
+                auto Taken = Stamp();
+                Taken->SetStringField(TEXT("lease"), Lease);
+                return Success(Taken);
+            }
+            if (Driver != EDriver::Remote || Credential != Lease)
+                return Error(TEXT("stale_lease"));
+            if (Op == TEXT("release"))
+            {
+                Handoff(EDriver::Agent);
+                return Success(Stamp());
+            }
+            if (Op == TEXT("input"))
+            {
+                uint8 Mask;
+                if (!ReadButtons(Args, Mask))
+                    return Error(TEXT("invalid_arguments"));
+                SetHeld(Mask);
+                Expires = FPlatformTime::Seconds() + 0.4;
+                return Success(Stamp());
+            }
+        }
+        if (bPlayer && (Op == TEXT("act") || Op == TEXT("cancel")))
+        {
+            if (Driver != EDriver::Agent || Lease != Credential)
+                return Error(TEXT("stale_lease"));
+            FEvent Event;
+            FString Action, Target;
+            if (Op == TEXT("cancel"))
+            {
+                World.Cancel();
+                Event.Kind = TEXT("cancelled");
+            }
+            else
+            {
+                if (!Args.TryGetStringField(TEXT("action"), Action))
+                    return Error(TEXT("invalid_arguments"));
+                Args.TryGetStringField(TEXT("target"), Target);
+                Event = Mechanics.Invoke(World, Action, Target);
+            }
+            Events.Append(Tick, Event);
+            if (Lab)
+                Lab->OnAction(Action, Target, Event);
+            auto Receipt = Stamp();
+            Receipt->SetStringField(TEXT("kind"), Event.Kind);
+            return Event.Reason.IsEmpty() ? Success(Receipt) : Error(Event.Reason, Receipt);
+        }
+        return Error(TEXT("unsupported"));
+    }
+
+    void Advance(double DeltaSeconds, uint8 Local, bool bHandBack)
+    {
+        if (bHandBack && Channel.IsReady())
+        {
+            Handoff(EDriver::Agent);
+            bWaitForRelease = true;
+        }
+        if (!Local)
+            bWaitForRelease = false;
+        if (Local && !bWaitForRelease && Driver != EDriver::Local)
+            Handoff(EDriver::Local);
+        if (Driver == EDriver::Local)
+            SetHeld(Local);
+        if (Driver == EDriver::Remote && Held && FPlatformTime::Seconds() >= Expires)
+        {
+            Held = Pending = 0;
+            Events.Append(Tick, {TEXT("input_expired"), {}, {}, {}});
+        }
+        if (Channel.IsOpen() && !Channel.Read([this](const FJsonObject& Message) { return Dispatch(Message); }))
+        {
+            ResetLab();
+            Video.Reset();
+            Channel.Close();
+            Handoff(EDriver::Local);
+        }
+        Accumulator += FMath::Clamp(DeltaSeconds, 0.0, 0.125) * Rate * Speed;
+        while (Accumulator >= 1.0)
+        {
+            Accumulator -= 1.0;
+            Step();
+        }
+        if (!Channel.IsOpen())
+            return;
+        if (Lab)
+        {
+            if (auto Reply = Lab->Pump(); Reply && !Channel.Send(Reply.ToSharedRef()))
+                Channel.Close();
+        }
+        if (Channel.IsReady() && Events.Sequence() > Sent)
+        {
+            auto Notify = MakeShared<FJsonObject>();
+            Sent = Events.Sequence();
+            Notify->SetNumberField(TEXT("seq"), Sent);
+            if (!Channel.Send(Notify))
+                Channel.Close();
+        }
+        if (Channel.IsReady() && Video && !Channel.IsBackedUp())
+        {
+            if (auto Frame = Video->Take())
+            {
+                auto Envelope = MakeShared<FJsonObject>();
+                Envelope->SetObjectField(TEXT("frame"), Frame);
+                Channel.Send(Envelope);
+            }
+        }
+        if (!Channel.IsOpen() || !Channel.Flush())
+        {
+            ResetLab();
+            Video.Reset();
+            Channel.Close();
+            Handoff(EDriver::Local);
+        }
+    }
+};
+
+FSession::FSession(FString Game, IWorld& World, int32 StepsPerSecond)
+    : Impl(MakeUnique<FImpl>(MoveTemp(Game), World, StepsPerSecond)) {}
+
+FSession::~FSession() { Impl->World.Cancel(); }
+
+bool FSession::Register(FMechanic Mechanic)
+{
+    if (!Impl->Mechanics.Register(MoveTemp(Mechanic)))
+        return false;
+    Impl->ResetLab();
+    return true;
+}
+
+bool FSession::Unregister(const FString& Id)
+{
+    if (!Impl->Mechanics.Remove(Id))
+        return false;
+    Impl->ResetLab();
+    Impl->Handoff(Impl->Driver);
+    Impl->Events.Append(Impl->Tick, {TEXT("mechanic_unloaded"), Id, {}, {}});
+    return true;
+}
+
+bool FSession::Connect(const FString& Ticket)
+{
+    if (!Impl->Channel.Open(Ticket))
+        return false;
+    Impl->Sent = 0;
+    if (FParse::Param(FCommandLine::Get(), TEXT("PlayRelayVideo")))
+        Impl->Video = MakeUnique<FVideo>();
+    Impl->Handoff(EDriver::Agent);
+    return true;
+}
+
+void FSession::Tick(float DeltaSeconds, uint8 LocalButtons, bool bHandBack)
+{
+    TRACE_CPUPROFILER_EVENT_SCOPE(PlayRelay_Tick);
+    const double Start = FPlatformTime::Seconds();
+    Impl->Advance(DeltaSeconds, LocalButtons, bHandBack);
+    Impl->Profile.Sample(Start, FPlatformTime::Seconds());
+}
+
+bool FSession::IsConnected() const { return Impl->Channel.IsOpen(); }
+bool FSession::IsAgent() const { return Impl->Driver == EDriver::Agent; }
+}

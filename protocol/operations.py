@@ -1,0 +1,206 @@
+"""Single source for permission checks, argument validation and tool discovery."""
+
+VERSION = 1
+ROLES = ("player", "spectator", "human", "inspector", "developer")
+MAX_CURSOR = (1 << 53) - 1
+
+
+def _object(required, **properties):
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": required.split(),
+        "additionalProperties": False,
+    }
+
+
+def _integer(low, high):
+    return {"type": "integer", "minimum": low, "maximum": high}
+
+
+def _list(items, limit, *, unique=False):
+    return {"type": "array", "items": items, "maxItems": limit, "uniqueItems": unique}
+
+
+_NAME: dict = {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_.:-]+$"}
+_CURSOR = _integer(0, MAX_CURSOR)
+_KEYS = _list(
+    {"type": "string", "enum": ["up", "down", "left", "right", "interact", "menu", "restart"]},
+    7,
+    unique=True,
+)
+_STEP = _object("action ticks", action=_NAME, target=_NAME, ticks=_integer(0, 3600))
+_SETTING = _object("key value", key=_NAME, value=_integer(-1_000_000, 1_000_000))
+_LAB = ("developer",)
+_DEBUG = ("inspector", "developer")
+_HANDS = ("human",)
+_PLAYER = ("player",)
+
+
+_OPERATIONS = {
+    "describe": (
+        ROLES,
+        True,
+        "Discover the game's capabilities, actions, preconditions and simulation rate.",
+        _object(""),
+    ),
+    "observe": (
+        ROLES,
+        True,
+        "Read the seat's visible entities, objective, input focus, event cursor and current goal.",
+        _object(""),
+    ),
+    "events": (
+        ROLES,
+        True,
+        "Read events strictly after a cursor. If lost, observe again.",
+        _object("after", after=_CURSOR),
+    ),
+    "wait": (
+        ROLES,
+        True,
+        "Wait for an event after seq, without stopping the game. Default 3000 ms.",
+        _object("after", after=_CURSOR, timeout_ms=_integer(1, 30000)),
+    ),
+    "act": (
+        _PLAYER,
+        False,
+        "Issue a named action using the lease from observe. Await events for completion.",
+        _object("lease action", lease=_NAME, action=_NAME, target=_NAME),
+    ),
+    "cancel": (
+        _PLAYER,
+        False,
+        "Release the agent's pending action and inputs.",
+        _object("lease", lease=_NAME),
+    ),
+    "takeover": (_HANDS, False, "Stop the agent and issue a new human lease.", _object("")),
+    "release": (
+        _HANDS,
+        False,
+        "Release held input and hand back to the agent.",
+        _object("lease", lease=_NAME),
+    ),
+    "input": (
+        _HANDS,
+        False,
+        "Replace held controls; refresh while held. Empty keys releases them.",
+        _object("lease keys", lease=_NAME, keys=_KEYS),
+    ),
+    "frame": (("spectator", "human"), True, "Read the latest native render as a base64 JPEG.", _object("")),
+    "inspect": (
+        _DEBUG,
+        True,
+        "Inspect game-specific diagnostics, action routing and active mechanics.",
+        _object(""),
+    ),
+    "profile": (_DEBUG, True, "Read recent frame and controller timing samples.", _object("")),
+    "checkpoint": (
+        _LAB,
+        False,
+        "Save an in-process checkpoint of an idle world.",
+        _object("name", name=_NAME),
+    ),
+    "restore": (
+        _LAB,
+        False,
+        "Restore an idle checkpoint; invalidates all prior seat leases.",
+        _object("lease name", lease=_NAME, name=_NAME),
+    ),
+    "branch": (
+        _LAB,
+        False,
+        "Run actions and fixed ticks on a disposable checkpoint copy, never the main world.",
+        _object("name steps", name=_NAME, steps=_list(_STEP, 64), changes=_list(_SETTING, 16)),
+    ),
+    "record": (
+        _LAB,
+        False,
+        "Begin a tick-indexed input recording from the current state.",
+        _object("name", name=_NAME),
+    ),
+    "finish": (_LAB, False, "Seal the recording and return its tick and input counts.", _object("")),
+    "replay": (
+        _LAB,
+        False,
+        "Rerun recorded inputs on a copy and locate the first divergent tick. Optionally compare rules.",
+        _object("name", name=_NAME, changes=_list(_SETTING, 16)),
+    ),
+    "tune": (
+        _LAB,
+        False,
+        "Validate and replace declared integer rules at an idle tick boundary with revision checking.",
+        _object("lease revision changes", lease=_NAME, revision=_CURSOR, changes=_list(_SETTING, 16)),
+    ),
+    "pace": (
+        _LAB,
+        False,
+        "Set simulation speed. Zero pauses fixed ticks. Human takeover returns to real time.",
+        _object("lease speed", lease=_NAME, speed=_integer(0, 32)),
+    ),
+    "step": (
+        _LAB,
+        False,
+        "Advance a paused world by fixed ticks.",
+        _object("lease ticks", lease=_NAME, ticks=_integer(1, 600)),
+    ),
+}
+
+
+def _copy(value):
+    if isinstance(value, dict):
+        return {key: _copy(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_copy(item) for item in value]
+    return value
+
+
+def tools_for(role: str) -> dict[str, dict]:
+    return {
+        name: {
+            "name": name,
+            "description": description,
+            "inputSchema": _copy(schema),
+            "readOnly": read_only,
+        }
+        for name, (roles, read_only, description, schema) in _OPERATIONS.items()
+        if role in roles
+    }
+
+
+def _matches(schema: dict, value: object) -> bool:
+    if schema is _NAME:
+        return (
+            isinstance(value, str)
+            and schema["minLength"] <= len(value) <= schema["maxLength"]
+            and value.isascii()
+            and all(c.isalnum() or c in "_.:-" for c in value)
+        )
+    if "enum" in schema:
+        return value in schema["enum"]
+    if schema["type"] == "integer":
+        return type(value) is int and schema["minimum"] <= value <= schema["maximum"]
+    if schema["type"] == "object":
+        fields = schema["properties"]
+        return (
+            isinstance(value, dict)
+            and value.keys() <= fields.keys()
+            and all(name in value for name in schema["required"])
+            and all(_matches(fields[key], item) for key, item in value.items())
+        )
+    if schema["type"] == "array":
+        return (
+            isinstance(value, list)
+            and len(value) <= schema["maxItems"]
+            and all(_matches(schema["items"], item) for item in value)
+            and (not schema["uniqueItems"] or len(set(value)) == len(value))
+        )
+    return False
+
+
+def denial(role: str, op: str, args: object) -> str | None:
+    if not isinstance(op, str) or op not in _OPERATIONS or role not in _OPERATIONS[op][0]:
+        return "forbidden"
+    if not _matches(_OPERATIONS[op][3], args):
+        return "invalid_arguments"
+    return None

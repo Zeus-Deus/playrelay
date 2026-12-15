@@ -2,7 +2,6 @@ import ast
 import unittest
 from pathlib import Path
 
-
 PROTOCOL = Path(__file__).resolve().parents[1] / "protocol"
 MODEL_IMPORTS = {"__future__", "dataclasses", "enum", "typing"}
 
@@ -23,7 +22,8 @@ class ProtocolBoundary(unittest.TestCase):
                 for module in modules:
                     with self.subTest(file=path.name, line=node.lineno, module=module):
                         self.assertIn(
-                            module, MODEL_IMPORTS,
+                            module,
+                            MODEL_IMPORTS,
                             "Pass observations and ticks as data. Keep engine calls, "
                             "transport and timekeeping outside the protocol model.",
                         )

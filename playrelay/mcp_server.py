@@ -1,0 +1,90 @@
+"""Optional MCP stdio transport for one role-bound PlayRelay client."""
+
+import asyncio
+import json
+from concurrent.futures import Future
+from threading import BoundedSemaphore, Thread
+
+from mcp import types
+from mcp.server.lowlevel import Server
+from mcp.server.stdio import stdio_server
+
+from playrelay.client import Client, RelayError
+from protocol.operations import denial, tools_for
+
+
+def serve(client: Client) -> None:
+    """Run until the MCP host closes stdin."""
+    role = client.role
+    if role == "human":
+        raise RelayError("forbidden", "The human seat is not available over MCP")
+
+    server = Server("PlayRelay")
+    catalog = {"relay_" + op: spec for op, spec in tools_for(role).items()}
+    waits = BoundedSemaphore(4)
+    controls = BoundedSemaphore(4)
+
+    async def dispatch(op: str, arguments: dict) -> dict:
+        # Cancellation stops delivery, not a blocking socket call. The worker owns
+        # its slot until completion, but must not keep the process alive on EOF.
+        slots = waits if op == "wait" else controls
+        result: Future[dict] = Future()
+
+        def invoke():
+            if not result.set_running_or_notify_cancel():
+                return
+            try:
+                result.set_result(client.call(op, **arguments))
+            except Exception as exc:
+                result.set_exception(exc)
+
+        if not slots.acquire(blocking=False):
+            raise RelayError("busy", "Too many concurrent calls")
+        result.add_done_callback(lambda _: slots.release())
+        try:
+            Thread(target=invoke, daemon=True).start()
+        except RuntimeError:
+            result.cancel()
+            raise RelayError("busy", "Cannot start client call") from None
+        return await asyncio.wrap_future(result)
+
+    @server.list_tools()
+    async def list_tools() -> list[types.Tool]:
+        return [
+            types.Tool(
+                name=name,
+                description=spec["description"],
+                inputSchema=spec["inputSchema"],
+                annotations=types.ToolAnnotations(readOnlyHint=spec["readOnly"], openWorldHint=False),
+            )
+            for name, spec in catalog.items()
+        ]
+
+    def refusal(exc: RelayError) -> types.CallToolResult:
+        error = exc.as_dict()
+        return types.CallToolResult(
+            isError=True,
+            structuredContent=error,
+            content=[types.TextContent(type="text", text=json.dumps(error))],
+        )
+
+    # The protocol rejects integral floats and trailing newlines that JSON Schema accepts.
+    @server.call_tool(validate_input=False)
+    async def call_tool(name: str, arguments: dict) -> dict | types.CallToolResult:
+        if name not in catalog:
+            return refusal(RelayError("forbidden", "Tool not available"))
+        op = catalog[name]["name"]
+        if code := denial(role, op, arguments):
+            return refusal(RelayError(code, "Check tool arguments"))
+        try:
+            return await dispatch(op, arguments)
+        except RelayError as exc:
+            return refusal(exc)
+        except Exception:
+            return refusal(RelayError("internal_error", "Client call failed"))
+
+    async def run():
+        async with stdio_server() as (reader, writer):
+            await server.run(reader, writer, server.create_initialization_options())
+
+    asyncio.run(run())

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#071f29">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:">
+  <title>Signal Garden</title>
+  <style>{{style.css}}</style>
+</head>
+<body>
+  <canvas aria-label="Signal Garden courtyard"></canvas>
+  <header>
+    <h1>
+      <svg viewBox="0 0 64 64" aria-hidden="true">
+        <path d="M32 55C20 42 17 28 32 9C47 28 44 42 32 55ZM32 55Q10 51 9 21Q28 26 32 55Q36 26 55 21Q54 51 32 55ZM32 55Q12 60 2 38Q19 37 32 55Q45 37 62 38Q52 60 32 55Z"/>
+        <path fill="currentColor" d="M32 24L28 34L32 44L36 34ZM32 2L30 5L32 8L34 5ZM32 56L30 59L32 62L34 59Z"/>
+        <path d="M14 18Q18 12 23 10M41 10Q46 12 50 18"/>
+      </svg>
+      Signal Garden
+    </h1>
+    <div id="mission">
+      <div id="round"></div>
+      <div id="objective" aria-live="polite"></div>
+    </div>
+    <div class="points" title="Score">
+      <svg viewBox="0 0 32 32" aria-hidden="true">
+        <path d="M16 1L20 12L31 16L20 20L16 31L12 20L1 16L12 12Z" fill="currentColor"/>
+        <circle cx="16" cy="16" r="11"/>
+      </svg>
+      <span id="score" aria-label="Score"></span>
+    </div>
+  </header>
+  <main id="stage">
+
+    <output id="notice"></output>
+  </main>
+  <footer>
+    <div id="pad" aria-label="Move">
+      <button aria-label="Move up" data-key="ArrowUp"></button>
+      <button aria-label="Move left" data-key="ArrowLeft"></button>
+      <button aria-label="Move down" data-key="ArrowDown"></button>
+      <button aria-label="Move right" data-key="ArrowRight"></button>
+    </div>
+    <div class="controls">
+      <div id="move" title="WASD or arrow keys take control"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> <span>Move</span></div>
+      <button id="action"><kbd>E</kbd><span>Interact</span></button>
+      <button id="map"><kbd>M</kbd><span id="showMap">Map</span><span id="chart" hidden>Close map</span></button>
+      <button id="restart"><kbd>R</kbd><span>Restart</span></button>
+    </div>
+    <div class="driver">
+      <span id="pilot">Local autopilot</span>
+      <button id="seat">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M9 5H7C4 5 3 7 2 11L1 16Q1 22 6 18L9 15H15L18 18Q23 22 23 16L22 11Q21 5 17 5Z"/>
+          <path d="M5 10H9M7 8V12M15 11H15.2M18 9H18.2"/>
+        </svg><span>Take over</span>
+      </button>
+    </div>
+  </footer>
+  <script>
+  (async () => {
+    'use strict';
+    const bytes = Uint8Array.from(atob('{{wasm}}'), c => c.charCodeAt(0));
+    const {instance} = await WebAssembly.instantiate(bytes);
+    const game = instance.exports;
+    game.start();
+    {{art.js}}
+    {{courtyard.js}}
+    {{sprites.js}}
+    {{game.js}}
+  })().catch(error => {
+    document.querySelector('#objective').textContent = 'Could not load the game. Please use a browser with WebAssembly.';
+    throw error;
+  });
+  </script>
+</body>
+</html>

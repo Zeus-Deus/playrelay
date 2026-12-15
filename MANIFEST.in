@@ -1,0 +1,13 @@
+include docs/*.md
+include integration/*.py
+include tests/garden/*.cpp
+include adapters/unreal/PlayRelay/*.uplugin
+recursive-include adapters/unreal/PlayRelay/Source *.cs *.cpp *.h
+include adapters/bevy/Cargo.toml adapters/bevy/Cargo.lock adapters/bevy/README.md
+include adapters/bevy/src/*.rs adapters/bevy/examples/*.rs
+include adapters/godot/*.gd adapters/godot/*.tscn adapters/godot/*.godot adapters/godot/README.md
+include adapters/godot/addons/playrelay/*.gd adapters/godot/tests/*.gd
+include examples/SignalGarden/*.uproject examples/SignalGarden/Config/Default*.ini
+recursive-include examples/SignalGarden/Source *.cpp *.h *.cs
+include examples/browser/*.cpp examples/browser/*.js examples/browser/*.css examples/browser/index.html
+include examples/browser/*.py examples/browser/README.md

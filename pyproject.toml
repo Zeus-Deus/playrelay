@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "playrelay"
+version = "0.1.0.dev0"
+description = "Local semantic gameplay broker, clients and test tools"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+mcp = ["mcp==1.30.0"]
+qa = ["mcp==1.30.0", "Pillow>=11", "playwright>=1.55"]
+tunnel-test = ["asyncssh==2.24.2"]
+
+[project.scripts]
+playrelay = "playrelay.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["protocol", "playrelay", "playrelay.*"]
+namespaces = false
+
+[tool.setuptools.package-data]
+"playrelay.viewer" = ["station.html", "station.css", "station.js"]
+
+[tool.ruff]
+line-length = 108
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP", "B"]

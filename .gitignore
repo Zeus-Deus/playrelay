@@ -20,3 +20,10 @@ artifacts/
 **/DerivedDataCache/
 **/Intermediate/
 **/Saved/
+compile_commands.json
+.cache/
+build/
+dist/
+*.egg-info/
+.ruff_cache/
+.mypy_cache/

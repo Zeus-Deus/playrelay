@@ -1,0 +1,236 @@
+"""A session owns exactly one adapter. Only the broker assigns caller roles."""
+
+import asyncio
+import base64
+import os
+import secrets
+from contextlib import suppress
+from pathlib import Path
+
+from playrelay.wire import REQUEST_LIMIT, RESPONSE_LIMIT, RelayError, decode, encode, result
+from protocol.operations import MAX_CURSOR, ROLES, VERSION, denial
+
+
+async def _adapter_line(reader: asyncio.StreamReader) -> bytes:
+    # Only an authenticated adapter may send frames larger than the ingress limit.
+    data = bytearray()
+    while True:
+        try:
+            data.extend(await reader.readuntil())
+            return bytes(data)
+        except asyncio.LimitOverrunError as exc:
+            if len(data) + exc.consumed >= RESPONSE_LIMIT:
+                raise RelayError("too_large") from None
+            data.extend(await reader.readexactly(exc.consumed))
+        except asyncio.IncompleteReadError:
+            return b""
+
+
+class _Game:
+    def __init__(self, writer: asyncio.StreamWriter):
+        self.writer = writer
+        self.serial = 0
+        self.pending: dict[int, asyncio.Future] = {}
+        self.cursor = 0
+        self.advanced = asyncio.Event()
+        self.waiters = 0
+        self.frame: dict | None = None
+        self.frame_time = 0.0
+
+    async def call(self, role: str, op: str, args: dict) -> dict:
+        if op == "frame":
+            if not self.frame or asyncio.get_running_loop().time() - self.frame_time > 2:
+                raise RelayError("not_ready")
+            return self.frame
+        if op == "wait":
+            if self.waiters >= 20:
+                raise RelayError("busy")
+            self.waiters += 1
+            try:
+                if self.cursor <= args["after"]:
+                    with suppress(asyncio.TimeoutError):
+                        await asyncio.wait_for(self.advanced.wait(), args.get("timeout_ms", 3000) / 1000)
+                events = await self._request(role, "events", {"after": args["after"]})
+                return {**events, "timed_out": not events.get("events")}
+            finally:
+                self.waiters -= 1
+        return await self._request(role, op, args)
+
+    async def _request(self, role: str, op: str, args: dict) -> dict:
+        if self.writer.is_closing():
+            raise RelayError("disconnected")
+        if len(self.pending) >= 32:
+            raise RelayError("busy")
+        self.serial += 1
+        serial = self.serial
+        request = {"v": VERSION, "id": serial, "role": role, "op": op, "args": args}
+        reply = asyncio.get_running_loop().create_future()
+        self.pending[serial] = reply
+        try:
+            self.writer.write(encode(request, REQUEST_LIMIT))
+            return result(await asyncio.wait_for(reply, 5))
+        except asyncio.TimeoutError:
+            self.close()
+            raise RelayError("game_timeout", "Game unresponsive; outcome unknown.") from None
+        finally:
+            self.pending.pop(serial, None)
+
+    async def receive(self, reader: asyncio.StreamReader):
+        while line := await _adapter_line(reader):
+            message = decode(line)
+            if message.keys() == {"v", "frame"}:
+                frame = message["frame"]
+                if (
+                    not isinstance(frame, dict)
+                    or type(frame.get("number")) is not int
+                    or not 0 <= frame["number"] <= MAX_CURSOR
+                    or not isinstance(frame.get("jpeg"), str)
+                ):
+                    raise RelayError("invalid_frame")
+                image = base64.b64decode(frame["jpeg"], validate=True)
+                if not (image.startswith(b"\xff\xd8") and image.endswith(b"\xff\xd9")):
+                    raise RelayError("invalid_frame")
+                if not self.frame or self.frame["number"] < frame["number"]:
+                    self.frame = {"number": frame["number"], "jpeg": frame["jpeg"]}
+                    self.frame_time = asyncio.get_running_loop().time()
+                continue
+            if message.keys() == {"v", "seq"}:
+                seq = message["seq"]
+                if type(seq) is not int or not self.cursor < seq <= MAX_CURSOR:
+                    raise RelayError("invalid_cursor")
+                self.cursor = seq
+                self.advanced.set()
+                self.advanced = asyncio.Event()
+                continue
+            serial = message.get("id")
+            if type(serial) is not int or serial not in self.pending or self.pending[serial].done():
+                raise RelayError("invalid_response")
+            self.pending[serial].set_result(message)
+
+    def close(self):
+        self.writer.close()
+        self.advanced.set()
+        for reply in self.pending.values():
+            if not reply.done():
+                reply.set_exception(RelayError("disconnected", "Game detached; outcome unknown."))
+
+
+class Broker:
+    def __init__(self, directory: str | Path, *, lab: bool = False):
+        self.directory = Path(directory)
+        self.lab = lab
+        self._server: asyncio.AbstractServer | None = None
+        self._tokens: dict[str, str] = {}
+        self._files: dict[Path, tuple[int, int, int]] = {}
+        self._tasks: dict[asyncio.Task, asyncio.StreamWriter] = {}
+        self._game: _Game | None = None
+
+    @staticmethod
+    def _identity(path: Path) -> tuple[int, int, int]:
+        stat = path.lstat()
+        return stat.st_dev, stat.st_ino, stat.st_ctime_ns
+
+    def _create(self, filename: str, data: bytes):
+        path = self.directory / filename
+        with os.fdopen(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as file:
+            file.write(data)
+        self._files[path] = self._identity(path)
+
+    async def start(self):
+        if self._server:
+            raise RelayError("already_running")
+        try:
+            self.directory.mkdir(mode=0o700, parents=True, exist_ok=False)
+        except FileExistsError:
+            raise RelayError("session_exists", "Use a fresh session directory.") from None
+        created = self._identity(self.directory)
+        try:
+            self._server = await asyncio.start_server(self._accept, "127.0.0.1", 0, limit=REQUEST_LIMIT)
+            port = self._server.sockets[0].getsockname()[1]
+            self._create(".gitignore", b"*\n")
+            for role in (*ROLES, "adapter"):
+                if role == "developer" and not self.lab:
+                    continue
+                token = secrets.token_hex(32)
+                data = encode({"v": VERSION, "role": role, "port": port, "token": token})
+                self._create(f"{role}.json", data)
+                self._tokens[token] = role
+        except BaseException:
+            if self._server is None:
+                with suppress(OSError):
+                    if self._identity(self.directory) == created:
+                        self.directory.rmdir()
+            else:
+                await self.close()
+            raise
+
+    async def close(self):
+        server, self._server = self._server, None
+        if not server:
+            return
+        server.close()
+        for task, writer in self._tasks.items():
+            writer.transport.abort()
+            task.cancel()
+        await asyncio.gather(*self._tasks, return_exceptions=True)
+        await server.wait_closed()
+        for path, identity in reversed(self._files.items()):
+            with suppress(FileNotFoundError):
+                if self._identity(path) == identity:
+                    path.unlink()
+        self._files.clear()
+        self._tokens.clear()
+        with suppress(OSError):
+            self.directory.rmdir()
+
+    def _accept(self, reader, writer):
+        if not self._server or len(self._tasks) >= 64:
+            writer.close()
+            return
+        task = asyncio.create_task(self._serve(reader, writer))
+        self._tasks[task] = writer
+        task.add_done_callback(self._tasks.pop)
+
+    async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+        try:
+            try:
+                try:
+                    line = await asyncio.wait_for(reader.readline(), 3)
+                except ValueError:
+                    raise RelayError("too_large") from None
+                request = decode(line, REQUEST_LIMIT)
+                token = request.get("token")
+                role = self._tokens.get(token) if isinstance(token, str) else None
+                if not role:
+                    raise RelayError("unauthorized")
+                if set(request) != {"v", "token", "op", "args"}:
+                    raise RelayError("invalid_request")
+                op, args = request["op"], request["args"]
+                if role == "adapter" and op == "attach" and args == {}:
+                    if self._game is not None:
+                        raise RelayError("already_attached")
+                    self._game = _Game(writer)
+                    try:
+                        writer.write(encode({"v": VERSION, "result": {"lab": self.lab}}))
+                        await self._game.receive(reader)
+                    finally:
+                        self._game.close()
+                        self._game = None
+                    return
+                rejected = denial(role, op, args)
+                if rejected:
+                    raise RelayError(rejected)
+                if not self._game:
+                    raise RelayError("no_game")
+                payload = await self._game.call(role, op, args)
+                response = encode({"v": VERSION, "result": payload})
+            except RelayError as exc:
+                response = encode({"v": VERSION, "error": exc.as_dict()})
+            writer.write(response)
+            await asyncio.wait_for(writer.drain(), 2)
+        except (OSError, ValueError, asyncio.TimeoutError):
+            pass
+        finally:
+            writer.close()
+            with suppress(OSError, asyncio.TimeoutError):
+                await asyncio.wait_for(writer.wait_closed(), 1)

@@ -1,0 +1,19 @@
+{
+  "FileVersion": 3,
+  "EngineAssociation": "5.9",
+  "Category": "Games",
+  "Description": "A small playable courier puzzle and PlayRelay conformance game.",
+  "Modules": [
+    {"Name": "SignalGarden", "Type": "Runtime", "LoadingPhase": "Default"},
+    {"Name": "RelayCourse", "Type": "Runtime", "LoadingPhase": "Default",
+     "TargetConfigurationDenyList": ["Shipping", "Test"], "PlatformAllowList": ["Linux", "Win64", "Mac"]}
+  ],
+  "AdditionalPluginDirectories": ["../../adapters/unreal"],
+  "Plugins": [
+    {"Name": "PlayRelay", "Enabled": true, "TargetConfigurationDenyList": ["Shipping", "Test"],
+     "PlatformAllowList": ["Linux", "Win64", "Mac"]},
+    {"Name": "ModelContextProtocol", "Enabled": false},
+    {"Name": "UdpMessaging", "Enabled": false},
+    {"Name": "TcpMessaging", "Enabled": false}
+  ]
+}

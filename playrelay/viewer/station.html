@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PlayRelay</title>
+  <link rel="stylesheet" href="/station.css">
+  <script type="module" src="/station.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>
+        <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+          <path fill="currentColor" d="M2 4Q2 1 5 3L22 14Q25 16 22 18L5 29Q2 31 2 28Z"/>
+          <path fill="var(--mint)" d="M14 4V0L29 11Q34 16 29 21L14 32V28L26 19Q30 16 26 13Z"/>
+        </svg>
+        PlayRelay
+      </h1>
+      <span id="role"></span>
+      <span id="signal" role="status">Connecting</span>
+      <button id="expand" aria-label="Enter fullscreen" title="Enter fullscreen">
+        <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+          <path fill="none" stroke="currentColor" stroke-width="2" d="M7 2H2V7M13 2H18V7M7 18H2V13M13 18H18V13"/>
+        </svg>
+      </button>
+    </header>
+    <section id="stage" aria-label="Game stream">
+      <img alt="Live game view" hidden>
+      <p id="message" role="status">Connecting to the game…</p>
+    </section>
+    <footer>
+      <div id="info">
+        <strong id="driver"></strong>
+        <span id="objective"></span>
+      </div>
+      <div id="shortcuts" hidden>
+        <span><kbd>WASD</kbd> Move</span>
+        <span><kbd>E</kbd> Interact</span>
+        <span><kbd>M</kbd> Menu</span>
+        <span><kbd>R</kbd> Restart</span>
+      </div>
+      <button id="handoff" hidden>Take control</button>
+    </footer>
+    <p id="notice" role="alert"></p>
+    <div id="pad" hidden>
+      <div id="directions" role="group" aria-label="Movement">
+        <button data-key="up" aria-label="Up">↑</button>
+        <button data-key="left" aria-label="Left">←</button>
+        <button data-key="down" aria-label="Down">↓</button>
+        <button data-key="right" aria-label="Right">→</button>
+      </div>
+      <div id="actions" role="group" aria-label="Actions">
+        <button data-key="interact">Interact</button>
+        <button data-key="menu">Menu</button>
+        <button data-key="restart">Restart</button>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

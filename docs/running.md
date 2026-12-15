@@ -1,0 +1,75 @@
+# Run a game and give it a player
+
+These commands use Bash on Linux from the repository root. Start in a private development checkout. Do not run a development session against production accounts or saves.
+
+## Build the Unreal example
+
+Set `UE` to the absolute path **above** the installed `Engine` directory. The descriptor targets 5.9. Explicitly invoking the installed 5.8.3 toolchain worked without changing the engine or the descriptor. Use a clean project copy for each engine version.
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install '.[qa]'
+export PROJECT="$PWD/examples/SignalGarden/SignalGarden.uproject"
+mkdir -p examples/SignalGarden/Content
+"$UE/Engine/Build/BatchFiles/Linux/Build.sh" SignalGardenEditor Linux Development \
+  "-Project=$PROJECT" -NoEngineChanges -NoHotReloadFromIDE -DisableUnity -NoUBA
+```
+
+The SDK extra alone is `.[mcp]`. For the browser tests, put `chromium` on `PATH` or run `python -m playwright install chromium`. If package imports or dependencies change, reinstall the checkout before invoking the installed console script.
+
+## Watch the sample play
+
+Start the scripted MCP player with a private **new** output directory. Set `RUN` to the same absolute path in both terminals. `--window` gives you the native game; `--render` uses the real renderer offscreen. With neither flag there is no video.
+
+```sh
+python -B -m integration.campaign --engine "$UE" --out "$RUN" --window --seconds 1800
+```
+
+When the game is ready, move with WASD or arrows, press E to interact, M to toggle the route map, R to restart and Tab to return control. Alternatively, in another activated terminal:
+
+```sh
+python -B -m playrelay view "$RUN/session/human.json"
+```
+
+Open the printed one-use link **privately**. Click **Take control** to interrupt and **Hand back** to resume. A local keyboard takes priority. Use `spectator.json` instead for a read-only view. To open another page, start another viewer. A driving page must keep refreshing input. The controller expires held remote input after 400 ms. The viewer drops an idle browser grant after four seconds. A dead viewer process cannot promise handback; take over locally or open a fresh human viewer. The scripted test requires progress; a long human turn can change its outcome.
+
+## Connect your own MCP client instead
+
+Use a new session, not a second player racing the campaign. In three terminals with the same absolute `SESSION` path and activated environment:
+
+```sh
+# 1. Leave running. SESSION must not exist yet.
+python -B -m playrelay broker "$SESSION"
+
+# 2. Start the game after the broker reports ready.
+"$UE/Engine/Binaries/Linux/UnrealEditor" "$PROJECT" -game -windowed \
+  -ResX=1280 -ResY=720 -PlayRelayVideo "-PlayRelay=$SESSION/adapter.json"
+
+# 3. Confirm the adapter has attached.
+python -B -m playrelay tools "$SESSION/player.json"
+python -B -m playrelay call "$SESSION/player.json" describe
+python -B -m playrelay call "$SESSION/player.json" observe
+```
+
+For an MCP host, set the stdio command to the absolute installed `playrelay` executable, arguments `mcp` and the absolute path to **one** `player.json`. Do not put its contents into the model context. Start the viewer separately with `playrelay view "$SESSION/human.json"`. Close the game and stop the broker with Ctrl+C. Tickets are valid only for that broker lifetime.
+
+A useful first instruction: “Call `relay_describe` and `relay_observe`. Use `relay_act` with the current lease, action `approach` and the ID of an inactive beacon. Wait with `relay_wait` after the receipt's `seq`. Check the target is usable before interacting. Stop issuing actions whenever a human drives. Re-observe after handback.” Action receipts acknowledge a decision, not completion.
+
+If a game explicitly supports the lab, enable **both** broker `--lab` and game `-PlayRelayLab` on a disposable copy. Use a separate developer client. Player, human and developer tickets are not interchangeable. Never publish a session directory, link, engine log or raw trace. The broker binds IPv4 loopback; files are private on POSIX. A process with unrestricted filesystem access as the broker user could read sibling tickets. Isolate untrusted clients by OS permissions; tool catalogs alone do not sandbox a model with a shell.
+
+## Encrypted forwarding
+
+Forward only the viewer through an existing trusted SSH account. Keep both listeners on loopback. `REMOTE_PORT` and `LOCAL_PORT` are unoccupied non-privileged TCP ports on their respective machines. On the game host:
+
+```sh
+playrelay view "$SESSION/spectator.json" --port "$REMOTE_PORT" --forwarded-port "$LOCAL_PORT"
+```
+
+On the browser machine, use a previously verified SSH host alias:
+
+```sh
+ssh -N -o ExitOnForwardFailure=yes -L "127.0.0.1:$LOCAL_PORT:127.0.0.1:$REMOTE_PORT" "$GAME_HOST"
+```
+
+Check the tunnel succeeded **before** opening the exact invitation on the browser machine. The advertised port changes the expected browser origin, never the bind address. Do not expose the broker, disable host checking or use a public reverse proxy. For input instead of viewing, use a separate human viewer and tunnel. The stream is JPEG over HTTP inside the tunnel, not WebRTC.

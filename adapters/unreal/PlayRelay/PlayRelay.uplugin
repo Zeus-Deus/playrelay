@@ -1,0 +1,19 @@
+{
+  "FileVersion": 3,
+  "Version": 1,
+  "VersionName": "0.1.0",
+  "FriendlyName": "PlayRelay",
+  "Description": "Tick-driven semantic play and diagnostics for opt-in development games.",
+  "Category": "Testing",
+  "EnabledByDefault": false,
+  "CanContainContent": false,
+  "Modules": [
+    {
+      "Name": "PlayRelay",
+      "Type": "Runtime",
+      "LoadingPhase": "Default",
+      "TargetConfigurationDenyList": ["Shipping", "Test"],
+      "PlatformAllowList": ["Linux", "Win64", "Mac"]
+    }
+  ]
+}

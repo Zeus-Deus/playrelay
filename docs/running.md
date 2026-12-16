@@ -4,6 +4,8 @@ These commands use Bash on Linux from the repository root. Start in a private de
 
 ## Managed MCP
 
+Use the [project CLI](projects.md) for assisted setup and launch. The manual steps below are for separately owned builds and diagnostics.
+
 Choose **one** registration per profile. The [Hermes plugin](../README.md#set-up-hermes) uses a native broker by default. It runs `uv` from the installed plugin directory, not your game or current terminal directory. If `playrelay` is already registered as a standalone MCP server, resolve that conflict before enabling the plugin. A manual entry takes priority. Check the plugin with `hermes plugins list` and look for `relay_status` in the agent's tool search; `hermes mcp list` may only show manual entries.
 
 **Other MCP clients:** install `python -m pip install '.[mcp]'` in a dedicated environment. Set the stdio command to the absolute path of its `playrelay` executable and the argument list to `["manage"]`. No ticket is needed at startup. This mode exposes player actions and lifecycle only. For a separately managed broker or another role, use [ticket mode](#connect-your-own-mcp-client-instead).

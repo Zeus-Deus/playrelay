@@ -1,0 +1,83 @@
+#include "LatchMode.h"
+
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "GameFramework/DefaultPawn.h"
+#include "GameFramework/FloatingPawnMovement.h"
+#include "GameFramework/PlayerController.h"
+#include "InputCoreTypes.h"
+#include "Misc/CommandLine.h"
+#include "Modules/ModuleManager.h"
+
+IMPLEMENT_PRIMARY_GAME_MODULE(FDefaultGameModuleImpl, Latch, "Latch");
+
+ALatchDoor::ALatchDoor()
+{
+    GetStaticMeshComponent()->SetMobility(EComponentMobility::Movable);
+}
+
+bool ALatchDoor::TryInteract(APawn* Player)
+{
+    if (!IsValid(Player) || !Player->IsPlayerControlled() || IsHidden() || GetDistanceTo(Player) > 160)
+        return false;
+    if (bLocked)
+    {
+        UE_LOG(LogTemp, Display, TEXT("Latch: locked"));
+        return false;
+    }
+    SetActorEnableCollision(false);
+    SetActorHiddenInGame(true);
+    UE_LOG(LogTemp, Display, TEXT("Latch: opened, collision=%d"), GetActorEnableCollision());
+    return true;
+}
+
+ALatchMode::ALatchMode()
+{
+    DefaultPawnClass = ADefaultPawn::StaticClass();
+    PrimaryActorTick.bCanEverTick = true;
+    PrimaryActorTick.bStartWithTickEnabled = true;
+}
+
+void ALatchMode::BeginPlay()
+{
+    Super::BeginPlay();
+    auto* PC = GetWorld()->GetFirstPlayerController();
+    APawn* Pawn = PC->GetPawn();
+    CastChecked<UFloatingPawnMovement>(Pawn->GetMovementComponent())->MaxSpeed = 360;
+    PC->SetControlRotation(FRotator::ZeroRotator);
+    const bool bMarked = !FParse::Param(FCommandLine::Get(), TEXT("NoMarkers"));
+    auto* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+    auto Door = [&](int32 X, int32 Y, const TCHAR* Tag)
+    {
+        auto* Actor = GetWorld()->SpawnActor<ALatchDoor>();
+        Actor->GetStaticMeshComponent()->SetStaticMesh(Cube);
+        Actor->SetActorLocation(Pawn->GetActorLocation() + FVector(X, Y, 0));
+        if (bMarked && Tag)
+            Actor->Tags.Add(FName(Tag));
+        return Actor;
+    };
+    Door(1100, 0, TEXT("PlayRelay:gate"));
+    Door(1600, 0, TEXT("PlayRelay:exit"))->bLocked = true;
+    Door(600, -200, TEXT("PlayRelay:hidden"))->SetActorHiddenInGame(true);
+    Door(-500, 0, TEXT("PlayRelay:behind"));
+    Door(600, 300, nullptr);
+    UE_LOG(LogTemp, Display, TEXT("Latch: ready"));
+}
+
+void ALatchMode::Tick(float DeltaSeconds)
+{
+    Super::Tick(DeltaSeconds);
+    if (GetWorld()->GetTimeSeconds() > 5 && FParse::Param(FCommandLine::Get(), TEXT("LatchTimedRun")))
+    {
+        UE_LOG(LogTemp, Display, TEXT("Latch: timed run completed"));
+        FPlatformMisc::RequestExit(false);
+        return;
+    }
+    auto* PC = GetWorld()->GetFirstPlayerController();
+    if (PC && PC->WasInputKeyJustPressed(EKeys::E))
+        for (TActorIterator<ALatchDoor> Door(GetWorld()); Door; ++Door)
+            if (Door->TryInteract(PC->GetPawn()))
+                break;
+}

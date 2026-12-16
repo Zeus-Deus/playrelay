@@ -25,6 +25,8 @@ public:
     explicit FPawnWorld(APawn& ControlledPawn);
     bool Add(FPawnTarget Target);
     FMechanic Movement();
+    // Call after the session tick when native frames can outnumber controller steps.
+    void ContinueInput();
     TFunction<FString()> Objective;
     TFunction<bool()> InputBlocked;
     TFunction<FVector(const APawn&, const AActor&)> NextWaypoint;
@@ -39,6 +41,7 @@ private:
     TWeakObjectPtr<APawn> Pawn;
     TArray<FPawnTarget> Targets;
     FString Goal;
+    FVector Steering = FVector::ZeroVector;
     FVector LastPosition;
     int32 Stalled = 0;
     uint8 Previous = 0;

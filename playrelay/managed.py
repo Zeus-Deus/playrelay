@@ -30,8 +30,9 @@ LIFECYCLE = {
         "Check whether this broker is running and a game is attached. Does not start anything.", True
     ),
     "start": _tool(
-        "Start or reuse this player's private broker. Pass the adapter_ticket path to an opted-in "
-        "development game. Do not read the file. Check status then describe the game's actions."
+        "Start or reuse this player's private broker. For a trusted, initialized project, a coding agent "
+        "can run playrelay run PROJECT --ticket PATH in the background using the returned adapter_ticket "
+        "path. Do not read the file. Check status then describe the game's actions."
     ),
     "stop": _tool(
         "Disconnect the game and retire this server's broker and tickets. The game may exit on disconnect."

@@ -101,6 +101,8 @@ func _record(kind: String, data: Dictionary) -> void:
 
 
 func _detach() -> void:
+	if _link.attached and "--playrelay-exit" in OS.get_cmdline_user_args():
+		get_tree().quit()
 	queue_free()
 	get_parent().remove_child(self)
 

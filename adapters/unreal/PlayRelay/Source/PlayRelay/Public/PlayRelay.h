@@ -65,7 +65,8 @@ public:
     bool Register(FMechanic Mechanic);
     bool Unregister(const FString& Id);
     bool Connect(const FString& Ticket);
-    void Tick(float DeltaSeconds, uint8 LocalButtons, bool bHandBack);
+    // Native bindings can yield without replaying the game's own local input.
+    void Tick(float DeltaSeconds, uint8 LocalButtons, bool bHandBack, bool bNativeInput = false);
     bool IsConnected() const;
     bool IsAgent() const;
 

@@ -18,13 +18,20 @@ tunnel-test = ["asyncssh==2.24.2"]
 [project.scripts]
 playrelay = "playrelay.__main__:main"
 
-[tool.setuptools.packages.find]
-include = ["protocol", "playrelay", "playrelay.*"]
-namespaces = false
+[tool.setuptools]
+packages = ["protocol", "playrelay", "playrelay.projects", "playrelay.viewer", "playrelay._assets"]
+package-dir = {"playrelay._assets" = "adapters"}
+include-package-data = false
 
 [tool.setuptools.package-data]
 "playrelay" = ["compose.yaml"]
 "playrelay.viewer" = ["station.html", "station.css", "station.js"]
+"playrelay._assets" = [
+    "unreal/PlayRelay/*.uplugin", "unreal/PlayRelay/Source/**/*.cs",
+    "unreal/PlayRelay/Source/**/*.cpp", "unreal/PlayRelay/Source/**/*.h",
+    "godot/addons/playrelay/*.gd",
+    "bevy/Cargo.toml", "bevy/src/*.rs", "bevy/runner/Cargo.toml", "bevy/runner/src/*.rs",
+]
 
 [tool.ruff]
 line-length = 108

@@ -42,6 +42,17 @@ def verify(dist):
         files = set(package.namelist())
         expected = {f"playrelay/viewer/station.{ext}" for ext in ("html", "js", "css")}
         expected.add("playrelay/compose.yaml")
+        prefixes = ("unreal/PlayRelay/Source/", "bevy/runner/src/", "bevy/src/", "godot/addons/playrelay/")
+        sources = {"unreal/PlayRelay/PlayRelay.uplugin", "bevy/Cargo.toml", "bevy/runner/Cargo.toml"}
+        sources.update(
+            name.removeprefix("adapters/")
+            for name in names
+            if name.startswith("adapters/")
+            and name.removeprefix("adapters/").startswith(prefixes)
+            and name.endswith((".cs", ".cpp", ".h", ".gd", ".rs"))
+        )
+        expected.update("playrelay/_assets/" + name for name in sources)
+        require("playrelay/_assets/godot/addons/playrelay/bridge.gd" in files, "missing Godot autoload")
         require(expected <= files, "missing runtime assets")
         for name in files:
             path = PurePosixPath(name)

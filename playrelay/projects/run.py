@@ -1,0 +1,196 @@
+"""One foreground launch owner. A successful spawn is not a successful connection."""
+
+import json
+import os
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from contextlib import ExitStack, contextmanager, suppress
+from pathlib import Path
+
+from playrelay.client import Client, RelayError
+from playrelay.managed import ManagedPlayer
+from playrelay.projects import configuration, detect, exclusive
+from playrelay.projects.launch import plan
+
+
+@contextmanager
+def _child(command, cwd, *, stdio=False, output=None, errors=None):
+    with subprocess.Popen(
+        command,
+        cwd=cwd,
+        start_new_session=True,
+        stdin=None if stdio else subprocess.DEVNULL,
+        stdout=output,
+        stderr=errors,
+    ) as child:
+        try:
+            yield child
+        finally:
+            if child.poll() is None:
+                with suppress(ProcessLookupError):
+                    os.killpg(child.pid, signal.SIGTERM)
+                try:
+                    child.wait(timeout=6)
+                except subprocess.TimeoutExpired:
+                    with suppress(ProcessLookupError):
+                        os.killpg(child.pid, signal.SIGKILL)
+                    child.wait(timeout=5)
+
+
+def _borrow(ticket, stack):
+    import fcntl
+
+    ticket = ticket.absolute()
+    if ticket.name != "adapter.json":
+        raise RelayError("invalid_ticket", "Use the adapter_ticket path returned by relay_start.")
+    for path in (ticket.parent, ticket, ticket.with_name("player.json")):
+        try:
+            info = path.lstat()
+        except OSError:
+            raise RelayError("invalid_ticket") from None
+        if (
+            info.st_uid != os.getuid()
+            or info.st_mode & 0o077
+            or not (stat.S_ISDIR(info.st_mode) if path == ticket.parent else stat.S_ISREG(info.st_mode))
+        ):
+            raise RelayError("invalid_ticket", "Use a private session owned by this user.")
+    handle = stack.enter_context(ticket.open("rb"))
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise RelayError("busy", "Session already has a launcher.") from None
+    client = Client(ticket.with_name("player.json"))
+    if client.role != "player":
+        raise RelayError("invalid_ticket")
+    try:
+        client.call("describe")
+    except RelayError as exc:
+        if exc.code != "no_game":
+            raise
+        return ticket, client
+    raise RelayError("already_attached", "Use a fresh session or stop the existing game first.")
+
+
+def _connected(client, game, timeout):
+    deadline = time.monotonic() + timeout
+    start = None
+    while time.monotonic() < deadline:
+        if game.poll() is not None:
+            raise RelayError("early_exit", "Game exited before connection. Retry with --log FILE.")
+        try:
+            if start is None:
+                description = client.call("describe")
+                start = client.call("observe")["tick"]
+            current = client.call("observe")["tick"]
+            if current > start:
+                return {
+                    "ready": True,
+                    "engine": description["engine"],
+                    "game": description["game"],
+                    "ticks": current - start,
+                    "actions": description["actions"],
+                }
+        except RelayError as exc:
+            if exc.code != "no_game" or start is not None:
+                raise
+        except (KeyError, TypeError):
+            raise RelayError(
+                "invalid_response", "Game did not provide a valid description or tick."
+            ) from None
+        time.sleep(0.08)
+    raise RelayError("startup_timeout", "No advancing gameplay. Check bindings and rerun with --log FILE.")
+
+
+def _wait(game, client, ticket, stdio):
+    with ExitStack() as stack:
+        server = None
+        if stdio:
+            command = [
+                sys.executable,
+                "-E",
+                "-s",
+                "-B",
+                "-m",
+                "playrelay",
+                "mcp",
+                ticket.with_name("player.json"),
+            ]
+            server = stack.enter_context(_child(command, Path(__file__).resolve().parents[2], stdio=True))
+        while game.poll() is None:
+            if server and server.poll() is not None:
+                if server.returncode:
+                    raise RelayError("mcp_failed", "Install playrelay[mcp] to use stdio.")
+                return
+            if not ticket.exists():
+                return
+            try:
+                client.call("observe")
+            except RelayError as exc:
+                if not ticket.exists() or game.poll() == 0:
+                    return
+                raise RelayError("disconnected", "Game or broker disconnected.") from exc
+            time.sleep(0.4)
+        if game.returncode != 0:
+            raise RelayError("game_failed", "Game exited with an error.")
+
+
+def launch(options):
+    if not 1 <= options.startup <= 3600:
+        raise RelayError("invalid_arguments", "--startup must be between 1 and 3600 seconds.")
+    project = detect(options.project)
+    with exclusive(project), ExitStack() as stack:
+        config = configuration(project)
+        if options.ticket:
+            ticket, client = _borrow(options.ticket, stack)
+        else:
+            owner = ManagedPlayer(compose=options.compose)
+            stack.callback(owner.close)
+            ticket = Path(owner.call("start")["adapter_ticket"])
+            client = Client(ticket.with_name("player.json"))
+        recipe = plan(project, config, options, ticket)
+        log = subprocess.DEVNULL
+        if options.log:
+            try:
+                file = os.open(options.log, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            except FileExistsError:
+                raise RelayError("log_exists", "Choose a new private log file.") from None
+            log = stack.enter_context(os.fdopen(file, "wb"))
+        if recipe.build:
+            with tempfile.TemporaryFile() as artifacts:
+                output = artifacts if recipe.cargo_target else log
+                with _child(recipe.build, project.root, output=output, errors=log) as build:
+                    if build.wait():
+                        raise RelayError("build_failed", "Development build failed. Retry with --log FILE.")
+                artifacts.seek(0)
+                recipe.built(artifacts)
+        game = stack.enter_context(_child(recipe.game, project.root, output=log, errors=log))
+        info = _connected(client, game, options.startup)
+        if not options.mcp:
+            if not options.check and not options.ticket:
+                info["player_ticket"] = str(ticket.with_name("player.json"))
+            print(json.dumps(info), flush=True)
+        if not options.check:
+            _wait(game, client, ticket, options.mcp)
+        if not options.ticket:
+            owner.close()
+        if not ticket.exists():
+            with suppress(subprocess.TimeoutExpired):
+                game.wait(timeout=3)
+
+
+def run(options):
+    def interrupted(*_):
+        raise KeyboardInterrupt
+
+    previous = signal.signal(signal.SIGTERM, interrupted)
+    try:
+        launch(options)
+        return 0
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        signal.signal(signal.SIGTERM, previous)

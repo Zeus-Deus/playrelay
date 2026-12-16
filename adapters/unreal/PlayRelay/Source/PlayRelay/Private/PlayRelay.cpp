@@ -289,7 +289,7 @@ public:
         return Error(TEXT("unsupported"));
     }
 
-    void Advance(double DeltaSeconds, uint8 Local, bool bHandBack)
+    void Advance(double DeltaSeconds, uint8 Local, bool bHandBack, bool bNativeInput)
     {
         if (bHandBack && Channel.IsReady())
         {
@@ -298,7 +298,7 @@ public:
         }
         if (!Local)
             bWaitForRelease = false;
-        if (Local && !bWaitForRelease && Driver != EDriver::Local)
+        if ((bNativeInput || (Local && !bWaitForRelease)) && Driver != EDriver::Local)
             Handoff(EDriver::Local);
         if (Driver == EDriver::Local)
             SetHeld(Local);
@@ -388,12 +388,15 @@ bool FSession::Connect(const FString& Ticket)
     return true;
 }
 
-void FSession::Tick(float DeltaSeconds, uint8 LocalButtons, bool bHandBack)
+void FSession::Tick(float DeltaSeconds, uint8 LocalButtons, bool bHandBack, bool bNativeInput)
 {
     TRACE_CPUPROFILER_EVENT_SCOPE(PlayRelay_Tick);
     const double Start = FPlatformTime::Seconds();
-    Impl->Advance(DeltaSeconds, LocalButtons, bHandBack);
+    const bool bWasAttached = Impl->Channel.IsReady();
+    Impl->Advance(DeltaSeconds, LocalButtons, bHandBack, bNativeInput);
     Impl->Profile.Sample(Start, FPlatformTime::Seconds());
+    if (bWasAttached && !IsConnected() && FParse::Param(FCommandLine::Get(), TEXT("PlayRelayExitOnDisconnect")))
+        FPlatformMisc::RequestExit(false);
 }
 
 bool FSession::IsConnected() const { return Impl->Channel.IsOpen(); }

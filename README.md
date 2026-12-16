@@ -22,16 +22,25 @@ Check `hermes plugins list` for **playrelay · enabled**. Without dependency app
 
 ## Connect a game
 
-Installing the plugin gives the **agent** tools. The **game** still needs an [engine adapter](docs/adapter.md). Give your agent the project path or open it in the project. PlayRelay doesn't search your disk, edit the game or launch it automatically.
+Give a coding agent the game folder, not a screenshot:
 
-1. Call `relay_start`. It starts a private local broker or returns the current one.
-2. Launch the integrated game with the returned `adapter_ticket` **path**. Don't paste the file contents into chat. Check `relay_status` for `attached: true`.
-3. Ask the agent to play. `relay_describe` lists game actions, `relay_observe` reads the world, and `relay_act` sets a goal. Use `relay_wait` or `relay_events` to check the outcome and `relay_cancel` to interrupt a goal.
-4. Call `relay_stop` when done. Closing the MCP connection also retires its broker. A new session gets a new ticket.
+> Set up PlayRelay for this development project. Preview the changes first. Connect it to your PlayRelay session, describe what the player can do, then perform one legal interaction and verify the outcome. Stop the broker when done.
+
+The Hermes plugin provides player tools, not shell access. Use the [project CLI](docs/projects.md) in a **trusted development copy**. You can install it from this checkout with `uv tool install '.[mcp]'`.
+
+```sh
+playrelay init ./MyGame --dry-run  # detect the engine and review the plan
+playrelay init ./MyGame            # install the development binding
+playrelay run ./MyGame --check     # build, connect, check live ticks and exit
+```
+
+To play through Hermes, call `relay_start`, then run `playrelay run ./MyGame --ticket "$TICKET"` with the returned `adapter_ticket` path. Keep the command running. `relay_describe` lists actions, `relay_observe` reads the world, and `relay_act` starts a goal. Check the outcome with `relay_wait` or `relay_events`. Use `relay_cancel` to interrupt a goal and `relay_stop` to disconnect.
+
+PlayRelay can install the bridge, but **the game decides which targets and actions a player can use**. See [Unreal](docs/unreal-binding.md), [Godot](docs/godot-binding.md) and [Bevy](docs/bevy-binding.md) for the binding contracts. Existing integrations can use `init --custom`.
 
 **Try a game:** [Unreal · Signal Garden](docs/running.md#build-the-unreal-example) · [Godot · Sunpost](adapters/godot/README.md) · [Bevy · Switchyard Courier](adapters/bevy/README.md) · [Offline browser game](examples/browser/README.md) (no MCP)
 
-Tested on Linux with Unreal 5.8.3, Godot 4.8 and Bevy 0.20.1. Unreal 5.9 is a target, not a verified build. The managed player has no lab tools. [Diagnostics, replay, browser viewing and test results](docs/verification.md) depend on the adapter.
+Tested on Linux with Unreal 5.9.0, Godot 4.8 and Bevy 0.20.1. The managed player has no lab tools. [Diagnostics, replay, browser viewing and test results](docs/verification.md) depend on the adapter.
 
 ## Feature map
 

@@ -2,7 +2,7 @@
 
 ## Python
 
-The repository root is also an Agent Plugins v1 package. `plugin.json` and `mcp.json` ship in the source archive. The wheel includes the Compose service so `playrelay manage --compose` works outside a checkout.
+The repository root is also an Agent Plugins v1 package. `plugin.json` and `mcp.json` ship in the source archive. The wheel includes the Compose service and adapter sources, not sample games. This lets `playrelay init` and `playrelay manage --compose` work outside a checkout.
 
 Build from a clean source tree with `python -m build`. The source archive includes the adapter sources, samples and integration tests. The wheel contains the broker, protocol, CLI, optional SDK entry point and local station assets, not an engine or game. Install `.[mcp]` for stdio, `.[qa]` for the Unreal/browser checks, and `.[qa,tunnel-test]` for the SSH fixture. Run the tests from the unpacked source distribution as well as from the checkout.
 

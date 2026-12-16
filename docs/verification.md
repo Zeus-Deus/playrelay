@@ -4,6 +4,16 @@ These are local results on Linux x86-64, not hosted CI results. Run the [build s
 
 ## Portable checks
 
+### Project launch
+
+`python -B -m integration.projects` also ran against fresh copies of three games without a preinstalled adapter. These fixtures implement the documented gameplay contracts. Latch (Unreal 5.9.0) opened its gate and removed collision. Night Shift (Godot 4.8) changed its objective to Open. Tidekeeper (Bevy 0.20.1, Compose broker) unlocked its second target; a separate seat test lit the beacon. The shared launcher check includes duplicate launch rejection, movement, arrival, interaction and teardown. It doesn't establish support for arbitrary projects.
+
+On Linux with stock Unreal 5.9.0, `init --custom` and `run` built Signal Garden and connected it to a managed player. The player reached Aurora and activated it for 100 points. Direct `run --mcp` also passed. A separate `run --render` test of this sample decoded 15 changing 1280×720 frames after asset prewarm and confirmed courier motion in both the observed world and the image. These are native engine results, not a web export. The longer historical campaign below used a different build.
+
+For the already integrated samples, use `python -B -m integration.projects examples/SignalGarden --custom --runtime "$UE" --target aurora`, `python -B -m integration.projects adapters/godot --custom --runtime "$GODOT"`, or `python -B -m integration.projects adapters/bevy --custom --example courier`. Use disposable copies: the test runs `init`, launches a real game, checks movement, arrival, range and interaction, then stops the session. Add `--stdio` to exercise the standalone player MCP route. `--compose` selects the optional Docker broker.
+
+### Test suite
+
 Run the first command from the root with Python 3.10+ and no packages. The native rules test requires C++17 and skips if no compiler is available. The integration checks need the QA environment in [running](running.md).
 
 For managed MCP, build the [Bevy courier](../adapters/bevy/README.md) and run `python -B -m integration.mcp_managed --courier adapters/bevy/target/debug/examples/courier`. Add `--compose` to test Docker instead. This checks discovery with the broker off, concurrent start, invalid requests, explicit stop, restart, EOF and a delivery in a real game. Compose mode also inspects the running container and checks removal. No engine SDK or game is installed by `relay_start`.
@@ -59,7 +69,7 @@ A separate interactive agent run used player-only stdio MCP against a headless g
 
 ## Still open
 
-- Qualify the 5.9 plugin and Epic's experimental WebGPU target with a compatible licensed toolchain. The offline preview is **not** that export.
+- Qualify Epic's experimental WebGPU target with a compatible build host. The offline preview is **not** that export.
 - Test real third-party projects, additional mechanics, Unity, networked games and less deterministic physics. This is not generic Unreal world serialization.
 - Test independent model-led discovery and source changes in a disposable build, followed by rebuild, bug-specific regression and human review. Live rule edits are not source-code hot reload.
 - Qualify long-distance audio/video, sustained latency and resource limits, other operating systems and the [distribution pipeline](packaging.md). No public streaming service or Steam upload has been tested.

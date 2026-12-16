@@ -29,6 +29,9 @@ jobs:
           (cd "$RUNNER_TEMP/unpacked" && python -B -m unittest discover -s tests -v)
           python -B -m unittest discover -s integration -p 'mcp*.py' -v
           (cd "$RUNNER_TEMP" && playrelay --help)
+          cp -R tests/fixtures/unreal/Latch "$RUNNER_TEMP/Latch"
+          (cd "$RUNNER_TEMP" && playrelay init Latch && playrelay init Latch --undo)
+          diff -r tests/fixtures/unreal/Latch "$RUNNER_TEMP/Latch" --exclude=Plugins
 
   browser:
     runs-on: ubuntu-latest
@@ -73,6 +76,19 @@ jobs:
           game=adapters/bevy/target/debug/examples/courier
           python -B -m integration.mcp_managed --courier "$game"
           python -B -m integration.mcp_managed --compose --courier "$game"
+      - name: Install a separate runner for an existing Bevy package
+        run: |
+          source "$RUNNER_TEMP/managed/bin/activate"
+          project="$RUNNER_TEMP/Tidekeeper"
+          cp -R tests/fixtures/bevy "$project"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/runner-build"
+          python -B -m integration.projects "$project" --compose
+          runner="$project/.playrelay/runner/Cargo.toml"
+          cargo test --locked --manifest-path "$runner"
+          cargo clippy --locked --manifest-path "$runner" --all-targets -- -D warnings
+          cargo test --manifest-path "$project/Cargo.toml"
+          python -B -m adapters.bevy.runner.verify --binary "$CARGO_TARGET_DIR/debug/playrelay-runner"
+          diff tests/fixtures/bevy/Cargo.toml "$project/Cargo.toml"
 
   godot:
     runs-on: ubuntu-latest
@@ -87,3 +103,12 @@ jobs:
           echo "df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893  $archive" | sha256sum --check
           unzip -q "$archive" -d "$RUNNER_TEMP"
           python3 -B -m integration.godot --binary "$RUNNER_TEMP/${archive%.zip}"
+          python3 -m venv "$RUNNER_TEMP/player"
+          source "$RUNNER_TEMP/player/bin/activate"
+          python -m pip install '.[mcp]'
+          project="$RUNNER_TEMP/Night Shift"
+          cp -R tests/fixtures/godot "$project"
+          python -B -m integration.projects "$project" --runtime "$RUNNER_TEMP/${archive%.zip}"
+          python -B -m integration.projects "$project" --runtime "$RUNNER_TEMP/${archive%.zip}" --stdio
+          playrelay init "$project" --undo
+          diff tests/fixtures/godot/project.godot "$project/project.godot"

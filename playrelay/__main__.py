@@ -46,6 +46,33 @@ def _call(client: Client, op: str, raw: str):
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="playrelay", description="Play and test a connected game.")
     commands = parser.add_subparsers(dest="command", required=True)
+    init = commands.add_parser("init", help="install a development adapter into one project")
+    init.add_argument("project", type=Path, nargs="?", default=Path.cwd())
+    init.add_argument("--custom", action="store_true", help="use an existing game-owned adapter")
+    init.add_argument("--example", help="Cargo example name for a custom Bevy binding")
+    init.add_argument("--dry-run", action="store_true", help="show proposed changes without writing")
+    init.add_argument("--undo", action="store_true", help="remove an unchanged installation")
+    run = commands.add_parser("run", help="build, launch and verify a trusted development project")
+    run.add_argument("project", type=Path, nargs="?", default=Path.cwd())
+    run.add_argument("--runtime", type=Path, help="Unreal installation root, Godot executable or Cargo")
+    run.add_argument(
+        "--no-build", action="store_true", help="use a prebuilt Unreal development editor target"
+    )
+    run.add_argument(
+        "--startup", type=int, default=180, help="seconds to wait for game attachment after build"
+    )
+    run.add_argument("--log", type=Path, help="new private file for build and game output")
+    broker = run.add_mutually_exclusive_group()
+    broker.add_argument("--ticket", type=Path, help="join an existing managed session using adapter.json")
+    broker.add_argument(
+        "--compose", action="store_true", help="use Docker Compose instead of a native broker"
+    )
+    lifetime = run.add_mutually_exclusive_group()
+    lifetime.add_argument("--check", action="store_true", help="verify live ticks and exit")
+    lifetime.add_argument("--mcp", action="store_true", help="serve player tools on stdin/stdout until EOF")
+    display = run.add_mutually_exclusive_group()
+    display.add_argument("--window", action="store_true", help="open a game window and enable streaming")
+    display.add_argument("--render", action="store_true", help="enable Unreal offscreen streaming")
     broker = commands.add_parser("broker", help="create a private local session")
     broker.add_argument("session", type=Path, help="new directory for role tickets")
     broker.add_argument("--lab", action="store_true", help="issue a developer ticket for an isolated game")
@@ -74,6 +101,18 @@ def main(argv=None) -> int:
             )
     args = parser.parse_args(argv)
     try:
+        if args.command == "run":
+            from playrelay.projects.run import run
+
+            return run(args)
+        if args.command == "init":
+            from playrelay.projects import initialize
+
+            result = initialize(
+                args.project, custom=args.custom, example=args.example, dry_run=args.dry_run, undo=args.undo
+            )
+            print(json.dumps(result, indent=2))
+            return 0
         if args.command == "broker":
             asyncio.run(_run_broker(args.session, args.lab, args.parent))
             return 0

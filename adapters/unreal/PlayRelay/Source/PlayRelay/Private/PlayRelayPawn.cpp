@@ -97,6 +97,7 @@ FEvent FPawnWorld::Act(const FString& Name, const FString& Id)
         if (Name == TEXT("approach"))
         {
             Goal = Id;
+            Steering = FVector::ZeroVector;
             LastPosition = Pawn->GetActorLocation();
             Stalled = 0;
             return {TEXT("started"), Id, {}, TEXT("pawn")};
@@ -117,8 +118,23 @@ void FPawnWorld::Cancel()
             Brake(*Pawn.Get());
     }
     Goal.Reset();
+    Steering = FVector::ZeroVector;
     Previous = 0;
     Stalled = 0;
+}
+
+void FPawnWorld::ContinueInput()
+{
+    // Movement components consume input every engine frame, even between fixed simulation steps.
+    if (Steering.IsZero() || !Pawn.IsValid() || Blocked() || !Pawn->GetPendingMovementInputVector().IsZero())
+        return;
+    if (!Goal.IsEmpty())
+    {
+        const auto* Target = Targets.FindByPredicate([&](const FPawnTarget& Entry) { return Entry.Id == Goal; });
+        if (!Target || !Visible(*Target) || Pawn->GetDistanceTo(Target->Actor.Get()) <= Target->Reach)
+            return;
+    }
+    Pawn->AddMovementInput(Steering);
 }
 
 FEvent FPawnWorld::Step(uint8 Buttons)
@@ -135,8 +151,9 @@ FEvent FPawnWorld::Step(uint8 Buttons)
     if (Goal.IsEmpty())
     {
         const FVector Axis(!!(Buttons & Up) - !!(Buttons & Down), !!(Buttons & Right) - !!(Buttons & Left), 0);
-        if (!Axis.IsZero())
-            Pawn->AddMovementInput(Axis.GetSafeNormal());
+        Steering = Axis.GetSafeNormal();
+        if (!Steering.IsZero())
+            Pawn->AddMovementInput(Steering);
         if (bUse)
         {
             const FPawnTarget* Best = nullptr;
@@ -180,7 +197,8 @@ FEvent FPawnWorld::Step(uint8 Buttons)
         return FEvent::Refuse(TEXT("no_progress"), Id, TEXT("pawn"));
     }
     const FVector Point = NextWaypoint ? NextWaypoint(*Pawn.Get(), *Target->Actor.Get()) : Destination;
-    Pawn->AddMovementInput((Point - Origin).GetSafeNormal2D());
+    Steering = (Point - Origin).GetSafeNormal2D();
+    Pawn->AddMovementInput(Steering);
     ++InputTicks;
     return {};
 }

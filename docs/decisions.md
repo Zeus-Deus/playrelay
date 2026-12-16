@@ -19,7 +19,7 @@ PlayRelay's unit of control is a named **intent** accepted or refused by the gam
 
 Unreal MCP is not just an editor endpoint. Epic documents direct tool registration, `AIRuntimeCallable` manifests and opt-in servers even in cooked Shipping games.[5]
 The 5.9 release notes cover editor tools, UI focus and input routing, CPU/GPU profiling and an Insights MCP trace server.[4]
-Use these for **authorized development** rather than recreating an editor, profiler or Python console in a game seat. The local 5.8.3 distribution also marks its experimental `ModelContextProtocol` plugin `NoRedist`; the example disables it. PlayRelay's plugin does not depend on it. It makes an outbound connection to a loopback broker only when a game has explicitly bound a world and received an adapter ticket.
+Use these for **authorized development** rather than recreating an editor, profiler or Python console in a game seat. The local 5.8.3 and 5.9.0 distributions mark the experimental `ModelContextProtocol` plugin `NoRedist`. Signal Garden disables it. The launcher suppresses its auto-start for the game process without changing editor preferences. PlayRelay's plugin has no dependency on it. It connects to a loopback broker only for a bound game with an adapter ticket.
 
 The cross-engine endpoint uses MCP's initialization lifecycle, typed tool discovery and stdio transport.[8][9][10]
 Neither `readOnlyHint` nor a model instruction is an authorization rule. A separate process receives one role ticket, with policy checked again in the broker. Treat every process with access to the whole session directory as trusted.

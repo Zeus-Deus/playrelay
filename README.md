@@ -26,7 +26,7 @@ Give a coding agent the game folder, not a screenshot:
 
 > Set up PlayRelay for this development project. Preview the changes first. Connect it to your PlayRelay session, describe what the player can do, then perform one legal interaction and verify the outcome. Stop the broker when done.
 
-The Hermes plugin provides player tools, not shell access. Use the [project CLI](docs/projects.md) in a **trusted development copy**. You can install it from this checkout with `uv tool install '.[mcp]'`.
+The Hermes plugin provides player tools, not shell access. In a **trusted development copy**, [use the CLI included in your Hermes install](docs/projects.md#install-once) or install the shell command from a PlayRelay checkout with `uv tool install '.[mcp]'`.
 
 ```sh
 playrelay init ./MyGame --dry-run  # detect the engine and review the plan

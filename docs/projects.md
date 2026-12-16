@@ -6,7 +6,15 @@ Use a trusted development copy. `init` reads project metadata and writes an adap
 
 On Linux, use Python 3.11+ for all three engines. With a reviewed checkout, `uv tool install '.[mcp]'` installs the CLI and its stdio dependencies. A virtual environment with `python -m pip install '.[mcp]'` also works. The wheel includes the adapter sources. The game can live anywhere.
 
-Already installed the Hermes plugin? No second checkout is needed. Locate its installation in the active profile with `hermes plugins list` and `hermes plugins info playrelay`. From its root, `python3 -B -m playrelay` replaces `playrelay` for `init` and `run --ticket`. Give the **absolute** game path in that case. The plugin itself does not put an executable on your shell's PATH.
+Already installed the Hermes plugin? No second checkout is needed. `hermes plugins info playrelay` confirms activation but may not show the install path. For a Git install, use the `plugins/playrelay` directory next to the active profile's configuration. The plugin does not add a command to your shell's PATH. From the game folder, try:
+
+```sh
+game="$PWD"
+plugin="$(dirname "$(hermes config path)")/plugins/playrelay"
+(cd "$plugin" && python3 -B -m playrelay init "$game" --dry-run)
+```
+
+Use the same form without `--dry-run` to install, and replace `init "$game" --dry-run` with `run "$game" --ticket "$TICKET"` to join a session. Use the same Hermes profile for every command. This path needs no MCP SDK in your shell: Hermes owns the server.
 
 ## Set up the project
 

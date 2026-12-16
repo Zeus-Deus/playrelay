@@ -10,13 +10,13 @@ Send your agent this:
 
 > Set up PlayRelay from https://github.com/Zeus-Deus/playrelay in my current Hermes profile. Follow the README, verify the tools, start a test broker and stop it. Don't change a game project yet.
 
-Or, with Git, [uv](https://docs.astral.sh/uv/) and a version of Hermes that supports Agent Plugins v1 on Linux:
+On Linux, use Git, [uv](https://docs.astral.sh/uv/) and a version of Hermes that supports Agent Plugins v1. After reviewing the repository and approving its Python dependencies, install in the intended profile:
 
 ```sh
-hermes plugins install https://github.com/Zeus-Deus/playrelay --enable
+hermes plugins install https://github.com/Zeus-Deus/playrelay --yes-deps --enable
 ```
 
-Hermes installs the plugin in its own directory. No separate checkout, skill, Docker service or special projects folder is required. The first launch downloads the MCP SDK. [Other MCP clients and Docker Compose →](docs/running.md#managed-mcp)
+Check `hermes plugins list` for **playrelay · enabled**. Without dependency approval, a non-interactive install can leave the plugin disabled. Hermes manages its own copy. No separate checkout, skill, Docker service or special projects folder is required. The first launch downloads the MCP SDK. [Other MCP clients and Docker Compose →](docs/running.md#managed-mcp)
 
 **Verify setup.** In a fresh Hermes session, find the nine PlayRelay tools. Call `relay_status`. If idle, call `relay_start`, check for `running: true` and `attached: false`, then call `relay_stop` and confirm `running: false`. Don't stop an existing session. This tests the connection, not gameplay.
 

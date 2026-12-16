@@ -11,8 +11,9 @@ ALLOW = {
     "broker": {"protocol", "wire"},
     "client": {"protocol", "wire"},
     "viewer": {"protocol", "client", "viewer"},
-    "mcp_server": {"protocol", "client"},
-    "__main__": {"protocol", "client", "broker", "mcp_server", "viewer"},
+    "managed": {"client", "protocol"},
+    "mcp_server": {"protocol", "client", "managed"},
+    "__main__": {"protocol", "client", "broker", "mcp_server", "viewer", "managed"},
 }
 
 

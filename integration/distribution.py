@@ -25,6 +25,9 @@ def verify(dist):
         require(
             {
                 "integration/seat.py",
+                "plugin.json",
+                "mcp.json",
+                "playrelay/compose.yaml",
                 "tests/garden/GardenTest.cpp",
                 "adapters/unreal/PlayRelay/PlayRelay.uplugin",
                 "adapters/godot/project.godot",
@@ -38,7 +41,8 @@ def verify(dist):
     with zipfile.ZipFile(wheel) as package:
         files = set(package.namelist())
         expected = {f"playrelay/viewer/station.{ext}" for ext in ("html", "js", "css")}
-        require(expected <= files, "missing browser station assets")
+        expected.add("playrelay/compose.yaml")
+        require(expected <= files, "missing runtime assets")
         for name in files:
             path = PurePosixPath(name)
             require(not path.is_absolute() and ".." not in path.parts, "invalid wheel path")

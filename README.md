@@ -1,18 +1,42 @@
 # PlayRelay
 
-Give an agent the controls, watch it play, then take over without restarting the game.
+Let an agent play your game, watch what it does, and take over when you want.
 
-PlayRelay connects MCP clients and a CLI to **existing games that opt in**. An agent asks to approach `gate`. The game checks what the player can see, steers every tick without waiting for another response, and emits an arrival or refusal. The next decision comes from the current state, not from guessing how long to hold a key.
+PlayRelay connects an MCP client to a **development build**. The agent can ask to approach a gate by name. The game steers every tick, checks the rules and reports when the player arrives. No screenshots or timed key presses are needed to navigate.
 
-**Development release.** Tested on Linux with stock Unreal Engine 5.8.3, Godot 4.8 and Bevy 0.20.1. Unreal 5.9 is the project target, not a verified build. No engine fork or access to arbitrary retail games is required or provided.
+## Set up Hermes
 
-## Try it
+Send your agent this:
 
-- **Play now:** [Build Signal Garden as one offline HTML file](examples/browser/README.md). Take over from a local autopilot, light three beacons and leave through the gate. The browser runs the same C++ rules as the Unreal sample, with a different renderer.
-- **Run a live agent:** [Build the Unreal plugin and connect an MCP host](docs/running.md). Use a real native viewport, or run without rendering. No model API key is needed for the scripted tests.
-- **Try another engine:** [Sunpost on Godot](adapters/godot/README.md) has a playable harbor. [Switchyard Courier on Bevy](adapters/bevy/README.md) is a headless delivery game.
+> Set up PlayRelay from https://github.com/Zeus-Deus/playrelay in my current Hermes profile. Follow the README, verify the tools, start a test broker and stop it. Don't change a game project yet.
+
+Or, with Git, [uv](https://docs.astral.sh/uv/) and a version of Hermes that supports Agent Plugins v1 on Linux:
+
+```sh
+hermes plugins install https://github.com/Zeus-Deus/playrelay --enable
+```
+
+Hermes installs the plugin in its own directory. No separate checkout, skill, Docker service or special projects folder is required. The first launch downloads the MCP SDK. [Other MCP clients and Docker Compose →](docs/running.md#managed-mcp)
+
+**Verify setup.** In a fresh Hermes session, find the nine PlayRelay tools. Call `relay_status`. If idle, call `relay_start`, check for `running: true` and `attached: false`, then call `relay_stop` and confirm `running: false`. Don't stop an existing session. This tests the connection, not gameplay.
+
+## Connect a game
+
+Installing the plugin gives the **agent** tools. The **game** still needs an [engine adapter](docs/adapter.md). Give your agent the project path or open it in the project. PlayRelay doesn't search your disk, edit the game or launch it automatically.
+
+1. Call `relay_start`. It starts a private local broker or returns the current one.
+2. Launch the integrated game with the returned `adapter_ticket` **path**. Don't paste the file contents into chat. Check `relay_status` for `attached: true`.
+3. Ask the agent to play. `relay_describe` lists game actions, `relay_observe` reads the world, and `relay_act` sets a goal. Use `relay_wait` or `relay_events` to check the outcome and `relay_cancel` to interrupt a goal.
+4. Call `relay_stop` when done. Closing the MCP connection also retires its broker. A new session gets a new ticket.
+
+**Try a game:** [Unreal · Signal Garden](docs/running.md#build-the-unreal-example) · [Godot · Sunpost](adapters/godot/README.md) · [Bevy · Switchyard Courier](adapters/bevy/README.md) · [Offline browser game](examples/browser/README.md) (no MCP)
+
+Tested on Linux with Unreal 5.8.3, Godot 4.8 and Bevy 0.20.1. Unreal 5.9 is a target, not a verified build. The managed player has no lab tools. [Diagnostics, replay, browser viewing and test results](docs/verification.md) depend on the adapter.
 
 ## Feature map
+
+<details>
+<summary>What works and how to verify it</summary>
 
 | Goal | Exercise | Evidence and scope |
 | --- | --- | --- |
@@ -26,24 +50,6 @@ PlayRelay connects MCP clients and a CLI to **existing games that opt in**. An a
 
 See [verification and open gates](docs/verification.md) for what actually ran. A scripted player with a controlled regression is not autonomous game repair.
 
-## Design
+</details>
 
-```text
-MCP stdio / CLI / browser station → role-bound client → local broker
-                                                          ↕ protocol v1
-                                                adapter → game rules
-```
-
-[Protocol](protocol/) owns permissions and argument schemas. The broker owns session credentials and event waits. The game owns movement, visibility, actions and outcomes. Only an explicit simulation implementation can fork or replay. The development adapter is not a Python console or a file editor.
-
-[Adapter contract](docs/adapter.md) · [Design decisions and research](docs/decisions.md) · [Packaging](docs/packaging.md)
-
-## Run the checks
-
-From the root with Python 3.10+:
-
-```sh
-python3 -B -m unittest discover -s tests -v
-```
-
-No Python packages are needed for this suite. The native rules test requires a C++17 compiler and skips if one isn't available. The [CI workflow](.github/workflows/checks.yml) adds the official MCP SDK, Chromium, Godot and Bevy. Licensed Unreal builds run separately.
+[Architecture](docs/decisions.md) · [Adapter contract](docs/adapter.md) · [Packaging](docs/packaging.md) · [Tests](docs/verification.md#portable-checks)

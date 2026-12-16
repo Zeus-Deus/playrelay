@@ -1,3 +1,4 @@
+include plugin.json mcp.json AGENTS.md
 include docs/*.md
 include integration/*.py
 include tests/garden/*.cpp

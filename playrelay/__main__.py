@@ -5,13 +5,14 @@ import asyncio
 import json
 import signal
 import sys
+from contextlib import closing, nullcontext
 from pathlib import Path
 
 from playrelay.client import Client, RelayError
 from protocol.operations import tools_for
 
 
-async def _run_broker(session: Path, lab: bool):
+async def _run_broker(session: Path, lab: bool, parent: bool = False):
     from playrelay.broker import Broker
 
     stop = asyncio.Event()
@@ -24,6 +25,8 @@ async def _run_broker(session: Path, lab: bool):
     broker = Broker(session, lab=lab)
     await broker.start()
     try:
+        if parent:
+            loop.add_reader(sys.stdin.fileno(), stop.set)
         print(json.dumps({"ready": True, "lab": lab}), flush=True)
         await stop.wait()
     finally:
@@ -46,6 +49,11 @@ def main(argv=None) -> int:
     broker = commands.add_parser("broker", help="create a private local session")
     broker.add_argument("session", type=Path, help="new directory for role tickets")
     broker.add_argument("--lab", action="store_true", help="issue a developer ticket for an isolated game")
+    broker.add_argument("--parent", action="store_true", help=argparse.SUPPRESS)
+    manage = commands.add_parser("manage", help="serve player MCP with an on-demand private broker")
+    manage.add_argument(
+        "--compose", action="store_true", help="use local Linux Docker Compose for the broker"
+    )
     for name, help_text in [
         ("tools", "list a role's operations and schemas"),
         ("call", "invoke an operation"),
@@ -67,21 +75,27 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.command == "broker":
-            asyncio.run(_run_broker(args.session, args.lab))
+            asyncio.run(_run_broker(args.session, args.lab, args.parent))
             return 0
-        client = Client(args.ticket)
+        if args.command == "manage":
+            from playrelay.managed import ManagedPlayer
+
+            client = ManagedPlayer(compose=args.compose)
+        else:
+            client = Client(args.ticket)
         if args.command == "tools":
             print(json.dumps(tools_for(client.role), indent=2))
         elif args.command == "call":
             print(json.dumps(_call(client, args.op, args.arguments), ensure_ascii=False))
-        elif args.command == "mcp":
+        elif args.command in ("mcp", "manage"):
             try:
                 from playrelay.mcp_server import serve
             except ModuleNotFoundError as exc:
                 if exc.name != "mcp":
                     raise
                 raise RelayError("missing_sdk", "Install the playrelay[mcp] extra.") from None
-            serve(client)
+            with closing(client) if args.command == "manage" else nullcontext():
+                serve(client)
         elif args.command == "view":
             from playrelay.viewer import serve as serve_viewer
 

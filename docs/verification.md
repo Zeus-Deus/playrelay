@@ -4,6 +4,10 @@ These are local results on Linux x86-64, not hosted CI results. Run the [build s
 
 ## Portable checks
 
+Run the first command from the root with Python 3.10+ and no packages. The native rules test requires C++17 and skips if no compiler is available. The integration checks need the QA environment in [running](running.md).
+
+For managed MCP, build the [Bevy courier](../adapters/bevy/README.md) and run `python -B -m integration.mcp_managed --courier adapters/bevy/target/debug/examples/courier`. Add `--compose` to test Docker instead. This checks discovery with the broker off, concurrent start, invalid requests, explicit stop, restart, EOF and a delivery in a real game. Compose mode also inspects the running container and checks removal. No engine SDK or game is installed by `relay_start`.
+
 ```sh
 python3 -B -m unittest discover -s tests -v
 python -B -m unittest discover -s integration -p 'mcp*.py' -v

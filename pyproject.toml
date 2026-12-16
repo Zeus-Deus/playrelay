@@ -23,6 +23,7 @@ include = ["protocol", "playrelay", "playrelay.*"]
 namespaces = false
 
 [tool.setuptools.package-data]
+"playrelay" = ["compose.yaml"]
 "playrelay.viewer" = ["station.html", "station.css", "station.js"]
 
 [tool.ruff]

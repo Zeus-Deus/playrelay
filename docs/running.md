@@ -2,6 +2,33 @@
 
 These commands use Bash on Linux from the repository root. Start in a private development checkout. Do not run a development session against production accounts or saves.
 
+## Managed MCP
+
+Choose **one** registration per profile. The [Hermes plugin](../README.md#set-up-hermes) uses a native broker by default. It runs `uv` from the installed plugin directory, not your game or current terminal directory. If `playrelay` is already registered as a standalone MCP server, resolve that conflict before enabling the plugin. A manual entry takes priority. Check the plugin with `hermes plugins list` and look for `relay_status` in the agent's tool search; `hermes mcp list` may only show manual entries.
+
+**Other MCP clients:** install `python -m pip install '.[mcp]'` in a dedicated environment. Set the stdio command to the absolute path of its `playrelay` executable and the argument list to `["manage"]`. No ticket is needed at startup. This mode exposes player actions and lifecycle only. For a separately managed broker or another role, use [ticket mode](#connect-your-own-mcp-client-instead).
+
+**Docker Compose (optional):** use `["manage", "--compose"]` instead. For Hermes, use this **instead of** the plugin, with `REV` set to the reviewed full Git commit SHA. Review the nine tools when prompted.
+
+```sh
+hermes mcp add playrelay --command uvx --args --from \
+  "playrelay[mcp] @ git+https://github.com/Zeus-Deus/playrelay.git@${REV:?set REV first}" \
+  playrelay manage --compose
+hermes mcp test playrelay
+```
+
+The host needs Linux, Git, uv and a non-root account already authorized for local Docker Engine with Compose at `/var/run/docker.sock`. This is powerful host access; don't grant it just to use PlayRelay. Remote Docker, Docker Desktop and rootless sockets aren't supported here. The first start may need to pull the pinned Python image. If startup fails, check `docker compose version` and local daemon access. There is no silent fallback to native.
+
+Only the broker runs in Docker. `relay_start` uses `docker compose run --rm -T` with the [bundled service](../playrelay/compose.yaml) and a unique project. The broker binds IPv4 loopback on a random port. It shares the host network so the native game can use loopback; **this is not network isolation**. It runs without added privileges, with a read-only root, two read-only code mounts and one writable private session directory. Neither the game tree nor the Docker socket is mounted. No manual `up` or `down` is needed.
+
+**Play:** `relay_status` distinguishes a stopped broker, a broker waiting for a game, and an attached game. One MCP server process owns one session; chats sharing that process may share the same seat. Don't interrupt someone else's session. For an already built Unreal sample, set `TICKET` to the `adapter_ticket` path from `relay_start` and use the `UE` and `PROJECT` variables below:
+
+```sh
+"$UE/Engine/Binaries/Linux/UnrealEditor" "$PROJECT" -game -windowed "-PlayRelay=$TICKET"
+```
+
+After `attached: true`, ask the agent to describe the game, observe, approach a visible target and check the arrival and range before interacting. Stop issuing actions while a human drives. `relay_stop` disconnects the game (some samples then exit) and retires this broker's tickets. Closing the stdio connection does the same; ending a chat need not close a shared server. A new start requires a fresh game connection. The game and MCP host must share the same machine, filesystem access to the ticket and loopback network.
+
 ## Build the Unreal example
 
 Set `UE` to the absolute path **above** the installed `Engine` directory. The descriptor targets 5.9. Explicitly invoking the installed 5.8.3 toolchain worked without changing the engine or the descriptor. Use a clean project copy for each engine version.

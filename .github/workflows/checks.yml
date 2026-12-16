@@ -65,6 +65,14 @@ jobs:
           cargo build --manifest-path "$MANIFEST" --locked --features development --example courier
           python3 -B -m integration.bevy --binary adapters/bevy/target/debug/examples/courier
           cargo check --manifest-path "$MANIFEST" --release --locked
+      - name: Play through managed MCP with native and Compose brokers
+        run: |
+          python3 -m venv "$RUNNER_TEMP/managed"
+          source "$RUNNER_TEMP/managed/bin/activate"
+          python -m pip install '.[mcp]'
+          game=adapters/bevy/target/debug/examples/courier
+          python -B -m integration.mcp_managed --courier "$game"
+          python -B -m integration.mcp_managed --compose --courier "$game"
 
   godot:
     runs-on: ubuntu-latest

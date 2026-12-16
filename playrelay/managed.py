@@ -66,7 +66,7 @@ def _load_role(path, identity, role):
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), "rb") as file:
         if _private(os.fstat(file.fileno())) != identity:
             raise RelayError("invalid_ticket")
-        client = Client(f"/proc/self/fd/{file.fileno()}" if sys.platform == "linux" else path)
+        client = Client(file)
         if client.role != role or _identity(path) != identity:
             raise RelayError("invalid_ticket")
         return client

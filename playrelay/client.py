@@ -1,15 +1,18 @@
 """Thread-safe, single-ticket client. A failed mutation is never retried."""
 
 import socket
+from contextlib import nullcontext
 from pathlib import Path
+from typing import BinaryIO
 
 from playrelay.wire import REQUEST_LIMIT, RESPONSE_LIMIT, RelayError, decode, encode, result
 from protocol.operations import ROLES, VERSION, denial
 
 
-def _load(ticket: str | Path) -> dict:
+def _load(ticket: str | Path | BinaryIO) -> dict:
     try:
-        with Path(ticket).open("rb") as file:
+        # A caller that checked an open descriptor retains ownership of it.
+        with Path(ticket).open("rb") if isinstance(ticket, (str, Path)) else nullcontext(ticket) as file:
             value = decode(file.read(1025).rstrip(b"\n") + b"\n", 1024)
         if (
             value.get("role") in ROLES
@@ -26,7 +29,7 @@ def _load(ticket: str | Path) -> dict:
 
 
 class Client:
-    def __init__(self, ticket: str | Path):
+    def __init__(self, ticket: str | Path | BinaryIO):
         config = _load(ticket)
         self.role: str = config["role"]
         self._port: int = config["port"]

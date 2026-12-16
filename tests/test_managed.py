@@ -19,6 +19,17 @@ class Managed(unittest.TestCase):
         private.start()
         self.addCleanup(private.stop)
 
+    def test_parses_the_checked_descriptor_without_reopening_a_path(self):
+        from playrelay import managed
+
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "player.json"
+            path.write_text(json.dumps({"v": 1, "role": "player", "port": 1, "token": "0" * 64}))
+            path.chmod(0o600)
+            identity = managed._identity(path)
+            with patch.object(Path, "open", side_effect=AssertionError("reopened ticket by name")):
+                self.assertEqual(managed._load_role(path, identity, "player").role, "player")
+
     def test_does_not_advertise_replaced_adapter_ticket(self):
         with TemporaryDirectory() as tmp, patch("tempfile.tempdir", tmp):
             player = ManagedPlayer()

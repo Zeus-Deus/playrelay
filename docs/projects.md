@@ -2,6 +2,12 @@
 
 Use a trusted development copy. `init` reads project metadata and writes an adapter; it does not build the game or run project scripts. **`run` executes the project's build system and game as your user.** Docker only changes where the broker runs. Never use an untrusted repository, a retail build, production saves or a shared active session.
 
+## Update an existing project
+
+Update the Hermes plugin and, if installed separately, your CLI. Stop the development build before touching its adapter. For a pristine automatic Unreal installation made with the previous `init` (commit `85eccee`), preview `playrelay init ./MyGame --upgrade --dry-run`. Then run it without `--dry-run`, rebuild the game and use `playrelay run ./MyGame --check`. This does not replace the game descriptor. Modified managed files and custom bindings are refused. Unchanged current installations are a no-op.
+
+For a game with its own broker or engine fork, keep a separate development copy and port the [broker operations](continuous-play.md) and [Unreal changes](unreal-binding.md) deliberately. Updating an MCP registration does not change containers, binaries or code already in use.
+
 ## Install once
 
 On Linux, use Python 3.11+ for all three engines. With a reviewed checkout, `uv tool install '.[mcp]'` installs the CLI and its stdio dependencies. A virtual environment with `python -m pip install '.[mcp]'` also works. The wheel includes the adapter sources. The game can live anywhere.

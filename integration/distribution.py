@@ -1,6 +1,7 @@
 """Check a freshly built Python sdist and wheel before distribution."""
 
 import argparse
+import json
 import tarfile
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -24,6 +25,10 @@ def verify(dist):
             names.add("/".join(path.parts[1:]))
         require(
             {
+                "integration/continuity.py",
+                "integration/lookahead.py",
+                "docs/continuous-play.md",
+                "tests/test_director.py",
                 "integration/seat.py",
                 "plugin.json",
                 "mcp.json",
@@ -38,10 +43,15 @@ def verify(dist):
             <= names,
             "incomplete source archive",
         )
+        version = json.load(archive.extractfile(f"{source.name.removesuffix('.tar.gz')}/plugin.json"))[
+            "version"
+        ]
     with zipfile.ZipFile(wheel) as package:
+        require(wheel.name.startswith(f"playrelay-{version}-"), "Hermes and Python versions disagree")
         files = set(package.namelist())
         expected = {f"playrelay/viewer/station.{ext}" for ext in ("html", "js", "css")}
         expected.add("playrelay/compose.yaml")
+        expected.update({"playrelay/director.py", "playrelay/sessions.py", "playrelay/scenarios.py"})
         prefixes = ("unreal/PlayRelay/Source/", "bevy/runner/src/", "bevy/src/", "godot/addons/playrelay/")
         sources = {"unreal/PlayRelay/PlayRelay.uplugin", "bevy/Cargo.toml", "bevy/runner/Cargo.toml"}
         sources.update(

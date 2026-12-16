@@ -1,0 +1,18 @@
+# Independent local sessions
+
+**Use a separate `playrelay manage` process for each independent player.** A chat is not an owner. Two chats connected to the same MCP process share its seat, credentials, actions and stop button. Check `relay_status` in each client: if the `owner_id` and `owner_pid` match, you are sharing. If you need isolation, launch separate stdio servers and check again *before* starting a game. `manage --compose` changes where the broker runs, not who owns it.
+
+1. In each server, call `relay_status`. If idle, call `relay_start`. Give each trusted game launcher only its own `adapter_ticket` path: `playrelay run PROJECT --ticket "$TICKET"`. Use separate project copies for simultaneous launchers. Don't read the ticket or paste its contents into chat.
+2. Call `relay_sessions` (no arguments) or run `playrelay sessions` locally. Match each row to `relay_status` by the full `owner_id`. A live broker can have `attached: false` while waiting for a game. Idle owners and standalone ticket brokers are not listed. Discovery doesn't start, join or stop games.
+3. To watch, copy the full ID into `OWNER_ID` and run `playrelay watch "$OWNER_ID"` in a local terminal. Open the printed single-use loopback link privately within two minutes. Use `--port` to choose a local port; the default picks a free one. This is a spectator, **not** a human seat. Video requires a streaming game; watch doesn't turn on rendering. Ctrl+C stops this viewer only.
+4. Stop a broker from its own server with `relay_stop`, or close that server's stdio connection. Its game disconnects and may exit. Another start on the same server keeps `owner_id` and `label`, but gets a fresh `session_id` and fresh tickets. Existing viewers don't follow the restart. Run `watch` again.
+
+`label` is a short display aid, not a selector. Session rows include backend, owner PID, uptime in milliseconds, and `resources`: resident memory (`rss_bytes`) and cumulative user plus system CPU time (`cpu_ms`) for the owner and its direct child. That child is `broker` in native mode or `compose_launcher` for Compose. These are process samples, **not** container totals, game usage or GPU metrics. No process search is used to infer which game you launched.
+
+## Limits and trust
+
+Discovery requires Linux with `/proc`, the same local account, home directory and network namespace. A kernel-managed abstract Unix socket represents a live owner. Both ends check peer credentials. An occupied ID fails startup rather than replacing an owner. Dead or unresponsive brokers are omitted; discovery uses a short deadline, so retry if a busy owner is missing. The owner checks attachment against the broker's frame cache, not the game's command queue. There is no on-disk registry to edit or recover.
+
+The local account is the trust boundary. Any program running as that user can request a spectator view; this is not protection against hostile software under the same account. Owner IDs are not credentials. The catalog contains no tickets, paths, game-supplied descriptions, broker ports or viewer links. Only the local `watch` command starts a viewer. Its connection is pinned to the owner PID and broker generation. The owner keeps the spectator ticket and forwards only frames and public Station fields. There is no ID-based control, shutdown, takeover or ticket lookup. Ticket-based MCP servers don't gain lifecycle tools.
+
+[Managed setup and Docker requirements](running.md#managed-mcp) · [Two-game check](../integration/sessions.py): run `python -B -m integration.sessions --courier "$BIN"` with the built development Courier example and the MCP SDK. Add `--compose` to exercise two local Compose brokers. This checks live gameplay and spectator HTTP permissions, not rendered video.

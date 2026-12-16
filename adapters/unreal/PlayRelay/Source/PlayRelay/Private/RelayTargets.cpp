@@ -12,6 +12,16 @@
 
 namespace PlayRelay
 {
+static bool ValidName(const FString& Value)
+{
+    if (Value.IsEmpty() || Value.Len() > 64)
+        return false;
+    for (TCHAR Ch : Value)
+        if (Ch > 127 || (!FChar::IsAlnum(Ch) && Ch != '_' && Ch != '-' && Ch != '.'))
+            return false;
+    return true;
+}
+
 static FString Marker(const AActor& Actor)
 {
     FString Id;
@@ -20,11 +30,8 @@ static FString Marker(const AActor& Actor)
         FString Value = Tag.ToString();
         if (!Value.RemoveFromStart(TEXT("PlayRelay:")))
             continue;
-        if (!Id.IsEmpty() || Value.IsEmpty() || Value.Len() > 64)
+        if (!Id.IsEmpty() || !ValidName(Value))
             return {};
-        for (TCHAR Ch : Value)
-            if (Ch > 127 || (!FChar::IsAlnum(Ch) && Ch != '_' && Ch != '-' && Ch != '.'))
-                return {};
         Id = Value.ToLower();
     }
     return Id;
@@ -72,27 +79,38 @@ static bool InView(const APawn& Pawn, const AActor& Target)
 
 // Only the game's public Blueprint-callable bool TryInteract(APawn*) is eligible.
 // Neither the tag nor any request selects a method or supplies reflected values.
-static bool TryInteract(AActor& Actor, APawn& Pawn)
+static UFunction* Interaction(AActor& Actor)
 {
     UFunction* Fn = Actor.FindFunction(TEXT("TryInteract"));
     if (!Fn || !Fn->HasAllFunctionFlags(FUNC_Public | FUNC_BlueprintCallable) ||
         Fn->HasAnyFunctionFlags(FUNC_Static | FUNC_Net | FUNC_Exec | FUNC_Delegate | FUNC_BlueprintPure) ||
         Fn->NumParms != 2)
-        return false;
+        return nullptr;
     auto* Result = CastField<FBoolProperty>(Fn->GetReturnProperty());
     TFieldIterator<FProperty> First(Fn);
     auto* Player = First ? CastField<FObjectProperty>(*First) : nullptr;
     if (!Result || !Player || Player->PropertyClass != APawn::StaticClass() ||
         !Player->HasAnyPropertyFlags(CPF_Parm) || Player->HasAnyPropertyFlags(CPF_OutParm | CPF_ReferenceParm))
+        return nullptr;
+    return Fn;
+}
+
+static bool TryInteract(AActor& Actor, APawn& Pawn)
+{
+    UFunction* Fn = Interaction(Actor);
+    if (!Fn)
         return false;
+    auto* Result = CastFieldChecked<FBoolProperty>(Fn->GetReturnProperty());
+    auto* Player = CastFieldChecked<FObjectProperty>(*TFieldIterator<FProperty>(Fn));
     FStructOnScope Args(Fn);
     Player->SetObjectPropertyValue_InContainer(Args.GetStructMemory(), &Pawn);
     Actor.ProcessEvent(Fn, Args.GetStructMemory());
     return Result->GetPropertyValue_InContainer(Args.GetStructMemory());
 }
 
-void BindTargets(FPawnWorld& Binding, APawn& Pawn)
+TArray<FPawnTarget> DiscoverTargets(APawn& Pawn)
 {
+    TArray<FPawnTarget> Targets;
     TMap<FString, AActor*> Unique;
     for (TActorIterator<AActor> It(Pawn.GetWorld()); It; ++It)
     {
@@ -110,7 +128,7 @@ void BindTargets(FPawnWorld& Binding, APawn& Pawn)
         if (!Entry.Value)
             continue;
         const FString Id = Entry.Key;
-        Binding.Add({Id, Id, Entry.Value, 150.0,
+        FPawnTarget Item{Id, Id, Entry.Value, 150.0,
             [Id](const APawn& Player, const AActor& Target)
             {
                 return Marker(Target) == Id && InView(Player, Target);
@@ -119,7 +137,18 @@ void BindTargets(FPawnWorld& Binding, APawn& Pawn)
             {
                 return TryInteract(Target, Player) ? FEvent{TEXT("interacted"), Id, {}, TEXT("pawn")}
                     : FEvent::Refuse(TEXT("interaction_denied"), Id, TEXT("pawn"));
-            }});
+            }};
+        Item.bSupportsInteraction = Interaction(*Entry.Value) != nullptr;
+        for (FName Tag : Entry.Value->Tags)
+        {
+            FString Value = Tag.ToString().ToLower();
+            if (Value.RemoveFromStart(TEXT("playrelaykind:")) && ValidName(Value))
+                Item.Kind = Value;
+            else if (Value.RemoveFromStart(TEXT("playrelaylink:")) && ValidName(Value) && Value != Id)
+                Item.Links.AddUnique(Value);
+        }
+        Targets.Add(MoveTemp(Item));
     }
+    return Targets;
 }
 }

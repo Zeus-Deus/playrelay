@@ -43,15 +43,32 @@ def _call(client: Client, op: str, raw: str):
     return client.call(op, **args)
 
 
+def register_scenario(commands):
+    parser = commands.add_parser("test", help="run a JSON gameplay scenario on an attached game")
+    parser.add_argument("ticket", type=Path, help="player ticket")
+    parser.add_argument("case", type=Path, help="version 1 scenario JSON")
+    parser.add_argument("--human", type=Path, help="opt in to takeover with a human ticket")
+    parser.add_argument("--spectator", type=Path, help="opt in to frame probes with a spectator ticket")
+    parser.add_argument("--out", type=Path, help="also write evidence to a new private file")
+    parser.add_argument("--baseline", type=Path, help="compare against a passing report for this case")
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="playrelay", description="Play and test a connected game.")
     commands = parser.add_subparsers(dest="command", required=True)
+    register_scenario(commands)
+    commands.add_parser("sessions", help="list local managed brokers without sharing tickets")
+    watch = commands.add_parser("watch", help="open a spectator-only viewer for a local owner")
+    watch.add_argument("owner_id", help="exact owner_id from sessions")
+    watch.add_argument("--port", type=int, default=0)
     init = commands.add_parser("init", help="install a development adapter into one project")
     init.add_argument("project", type=Path, nargs="?", default=Path.cwd())
     init.add_argument("--custom", action="store_true", help="use an existing game-owned adapter")
     init.add_argument("--example", help="Cargo example name for a custom Bevy binding")
     init.add_argument("--dry-run", action="store_true", help="show proposed changes without writing")
-    init.add_argument("--undo", action="store_true", help="remove an unchanged installation")
+    update = init.add_mutually_exclusive_group()
+    update.add_argument("--undo", action="store_true", help="remove an unchanged installation")
+    update.add_argument("--upgrade", action="store_true", help="refresh a pristine automatic adapter")
     run = commands.add_parser("run", help="build, launch and verify a trusted development project")
     run.add_argument("project", type=Path, nargs="?", default=Path.cwd())
     run.add_argument("--runtime", type=Path, help="Unreal installation root, Godot executable or Cargo")
@@ -101,6 +118,14 @@ def main(argv=None) -> int:
             )
     args = parser.parse_args(argv)
     try:
+        if args.command == "test":
+            from playrelay import scenarios
+
+            return scenarios.run(args)
+        if args.command in ("sessions", "watch"):
+            from playrelay import sessions
+
+            return sessions.run(args)
         if args.command == "run":
             from playrelay.projects.run import run
 
@@ -109,7 +134,12 @@ def main(argv=None) -> int:
             from playrelay.projects import initialize
 
             result = initialize(
-                args.project, custom=args.custom, example=args.example, dry_run=args.dry_run, undo=args.undo
+                args.project,
+                custom=args.custom,
+                example=args.example,
+                dry_run=args.dry_run,
+                undo=args.undo,
+                upgrade=args.upgrade,
             )
             print(json.dumps(result, indent=2))
             return 0

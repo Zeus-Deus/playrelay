@@ -120,6 +120,7 @@ def _wait(game, client, ticket, stdio):
                 ticket.with_name("player.json"),
             ]
             server = stack.enter_context(_child(command, Path(__file__).resolve().parents[2], stdio=True))
+        missing_since = None
         while game.poll() is None:
             if server and server.poll() is not None:
                 if server.returncode:
@@ -129,10 +130,16 @@ def _wait(game, client, ticket, stdio):
                 return
             try:
                 client.call("observe")
+                missing_since = None
             except RelayError as exc:
                 if not ticket.exists() or game.poll() == 0:
                     return
-                raise RelayError("disconnected", "Game or broker disconnected.") from exc
+                # Travel or a new possession can replace the adapter without replacing the game.
+                now = time.monotonic()
+                if missing_since is None:
+                    missing_since = now
+                if exc.code not in ("no_game", "busy", "disconnected") or now - missing_since >= 5:
+                    raise RelayError("disconnected", "Game or broker disconnected.") from exc
             time.sleep(0.4)
         if game.returncode != 0:
             raise RelayError("game_failed", "Game exited with an error.")

@@ -10,7 +10,7 @@ Choose **one** registration per profile. The [Hermes plugin](../README.md#set-up
 
 **Other MCP clients:** install `python -m pip install '.[mcp]'` in a dedicated environment. Set the stdio command to the absolute path of its `playrelay` executable and the argument list to `["manage"]`. No ticket is needed at startup. This mode exposes player actions and lifecycle only. For a separately managed broker or another role, use [ticket mode](#connect-your-own-mcp-client-instead).
 
-**Docker Compose (optional):** use `["manage", "--compose"]` instead. For Hermes, use this **instead of** the plugin, with `REV` set to the reviewed full Git commit SHA. Review the nine tools when prompted.
+**Docker Compose (optional):** use `["manage", "--compose"]` instead. For Hermes, use this **instead of** the plugin, with `REV` set to the reviewed full Git commit SHA. Review the tools when prompted.
 
 ```sh
 hermes mcp add playrelay --command uvx --args --from \

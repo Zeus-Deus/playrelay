@@ -35,6 +35,8 @@ _LAB = ("developer",)
 _DEBUG = ("inspector", "developer")
 _HANDS = ("human",)
 _PLAYER = ("player",)
+_INTENTS = _list(_object("action", action=_NAME, target=_NAME, until=_NAME), 32)
+_INTENTS["minItems"] = 1
 
 
 _OPERATIONS = {
@@ -65,8 +67,50 @@ _OPERATIONS = {
     "act": (
         _PLAYER,
         False,
-        "Issue a named action using the lease from observe. Await events for completion.",
+        "Issue one action. For uninterrupted chains use plan; cancel before replacing an active plan.",
         _object("lease action", lease=_NAME, action=_NAME, target=_NAME),
+    ),
+    "discover": (
+        _PLAYER,
+        True,
+        "Survey player-visible targets, current objective, actions and previously seen IDs. Memory is not visibility.",
+        _object(""),
+    ),
+    "plan": (
+        _PLAYER,
+        False,
+        "Queue up to 32 legal player actions. Returns immediately. Approach waits for arrival; use until for "
+        "another completion event. Think ahead: append with the running plan ID and offset=its total step count. "
+        "Use progress for outcomes. timeout_ms bounds each event wait. Handoff cancels the queue.",
+        _object(
+            "lease steps",
+            lease=_NAME,
+            steps=_INTENTS,
+            append=_NAME,
+            offset=_integer(1, MAX_CURSOR),
+            timeout_ms=_integer(100, 60000),
+        ),
+    ),
+    "explore": (
+        _PLAYER,
+        False,
+        "Visit up to limit currently or subsequently visible targets, nearest first. Re-survey at each stop. "
+        "No interactions unless explicitly allowed by target ID in interact. Stops on failure or takeover.",
+        _object(
+            "lease limit",
+            lease=_NAME,
+            limit=_integer(1, 16),
+            interact=_list(_NAME, 16, unique=True),
+            targets=_list(_NAME, 32, unique=True),
+            timeout_ms=_integer(100, 60000),
+        ),
+    ),
+    "progress": (
+        _PLAYER,
+        True,
+        "Read current or last plan, outcomes and tick timings. Optional timeout_ms waits for termination; "
+        "use refill to wake early when that many queued actions remain. Use id to reject a superseded plan.",
+        _object("", id=_NAME, refill=_integer(1, 31), timeout_ms=_integer(1, 30000)),
     ),
     "cancel": (
         _PLAYER,
@@ -191,7 +235,7 @@ def _matches(schema: dict, value: object) -> bool:
     if schema["type"] == "array":
         return (
             isinstance(value, list)
-            and len(value) <= schema["maxItems"]
+            and schema.get("minItems", 0) <= len(value) <= schema["maxItems"]
             and all(_matches(schema["items"], item) for item in value)
             and (not schema["uniqueItems"] or len(set(value)) == len(value))
         )
@@ -203,4 +247,9 @@ def denial(role: str, op: str, args: object) -> str | None:
         return "forbidden"
     if not _matches(_OPERATIONS[op][3], args):
         return "invalid_arguments"
+    if op == "plan":
+        if ("append" in args) != ("offset" in args) or ("append" in args and "timeout_ms" in args):
+            return "invalid_arguments"
+        if any(s["action"] == "approach" and ("target" not in s or "until" in s) for s in args["steps"]):
+            return "invalid_arguments"
     return None

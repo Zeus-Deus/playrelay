@@ -2,6 +2,26 @@
 
 These are local results on Linux x86-64, not hosted CI results. Run the [build steps](running.md) first. Use a new private `RUN` directory for each batch. Run the native keyboard check in a private desktop, not against another person's active window.
 
+## Continuous play and live viewing · 0.2
+
+The following checks ran on Linux with development builds. Timing samples describe particular runs, not performance guarantees. Use private project copies and the [integration environment](running.md).
+
+| Game | What ran | Result |
+| --- | --- | --- |
+| Signal Garden · Unreal 5.9.0 | `integration.lookahead` with a scripted two-second planning delay, 65-second minimum and drain | 63 actions, five refills, seven courtyards in 5,400 simulation ticks. Median completion-to-next-start gap two ticks, p95 three. |
+| Latch · Unreal 5.9.0 | `integration.continuity --rooms`, then `--rooms --explore` on a fresh game | Both refused the blocked route, cancelled a queue on takeover and completed eight steps through a gate, panel, lift and exit. The test explicitly allows interactions by ID. It does not infer a quest from natural language. |
+| Latch · changing visibility | `tests/fixtures/unreal/check.py --shutter` | Visibility loss stopped the pawn. The test explicitly opened the shutter and retried. Two intermediate navigation turns and a 500 cm lift ride. |
+| Sunpost · Godot 4.8 | `integration.continuity --godot adapters/godot --objective Open` | Approach, queued interaction and synchronous `opened` event, 125 points. |
+| Tidekeeper · Bevy 0.20.1 | `integration.continuity --targets gate beacon --objective 'Harbor safe' --explore --compose` | Visited the newly revealed beacon; both retired IDs remained in memory, neither was visible. |
+
+Pass the executable as the first positional argument of `integration.continuity` or `integration.lookahead`; add `--unreal "$PROJECT"` for a built Unreal `.uproject`. `--seconds 1800` sets a longer minimum for the rolling benchmark. The run finishes its queue after that minimum, so elapsed time varies. The test fails rather than silently restarting a drained plan. The model is not in this benchmark.
+
+A longer **scripted** run on an earlier controller snapshot and Unreal 5.9.0 completed 1,314 actions over 109,568 ticks in 1,826.11 seconds, including the final drain. Across 144 refills with a two-second delay, the median gap was two ticks, p95 three, maximum four. This predates final review corrections and transport integration; the shorter combined-build check above is separate.
+
+A separate interactive development run used player-only stdio MCP. The agent chose two routes and appended a third during the second courtyard. It finished 26 actions and scored 3,600. The median sampled interval from an arrival to movement toward the next destination, **including** the interaction, was about 84 ms across eleven transitions. This was an earlier controller build and a short game, not a 30-minute model test.
+
+In the [video stress test](media.md) the legacy adapter delivered 1.98 frames/s to the decoder under continuous control traffic. A paired media-only change delivered 16.07; ordinary observation p95 increased from 43 to 57 ms. A combined build delivered 17.34 with observation p95 of 53 ms. In that run, while video reads were deliberately stalled for 600 ms, cancel completed in 41 ms and takeover in 17 ms. These are short local samples, not browser FPS or a guarantee for other scenes. `integration.control` independently verified real Chromium keyboard input, queued-action interruption and handback against the rendered game. The spectator-only `watch` command was exercised on a managed game alongside a live `test` media case. Both native and Compose [two-game checks](sessions.md) verified isolation.
+
 ## Portable checks
 
 ### Project launch

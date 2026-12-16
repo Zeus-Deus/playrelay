@@ -6,7 +6,7 @@ import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 class Projects(unittest.TestCase):
@@ -45,6 +45,43 @@ class Projects(unittest.TestCase):
         self.assertFalse((self.root / "Plugins").exists())
         self.assertEqual(self.ue.read_text(), '{"FileVersion":3}')
         self.cli("run", self.ue, error="not_initialized")
+
+    def test_adapter_upgrade_never_replaces_custom_work_or_changes_the_descriptor(self):
+        self.ue.write_text('{"FileVersion":3}')
+        self.cli("init", self.root)
+        before = self.ue.read_bytes()
+        self.assertEqual(self.cli("init", self.root, "--upgrade")["changes"], [])
+        plugin = self.root / "Plugins/PlayRelay/PlayRelay.uplugin"
+        plugin.write_bytes(b"my plugin")
+        self.cli("init", self.root, "--upgrade", error="modified")
+        self.assertEqual(plugin.read_bytes(), b"my plugin")
+        self.assertEqual(self.ue.read_bytes(), before)
+
+    def test_no_upgrade_without_existing_automatic_install(self):
+        self.ue.write_text('{"FileVersion":3}')
+        self.cli("init", self.root, "--upgrade", error="not_initialized")
+        self.cli("init", self.root, "--custom")
+        self.cli("init", self.root, "--upgrade", error="custom_binding")
+        self.assertFalse((self.root / "Plugins").exists())
+
+    def test_running_launcher_allows_short_reattachment_but_not_endless_loss(self):
+        from playrelay.projects.run import _wait
+        from playrelay.wire import RelayError
+
+        game, client = Mock(), Mock()
+        game.returncode = 0
+        game.poll.side_effect = [None, None, None, None, None, 0]
+        client.call.side_effect = [RelayError("no_game"), RelayError("busy"), {"tick": 1}]
+        with patch("time.sleep"):
+            _wait(game, client, self.root, False)
+        self.assertEqual(client.call.call_count, 3)
+        game.poll.side_effect = None
+        game.poll.return_value = None
+        client.call.side_effect = RelayError("no_game")
+        with patch("time.sleep"), patch("time.monotonic", side_effect=[0, 1, 6, 12]):
+            with self.assertRaisesRegex(RelayError, "disconnected"):
+                _wait(game, client, self.root, False)
+        self.assertGreater(client.call.call_count, 4)
 
     def test_godot_preserves_user_autoload_comments_and_line_endings(self):
         original = b'config_version=5\r\n\r\n[autoload]\r\n; keep\r\nClock="*res://clock.gd"\r\n[input]\r\n'

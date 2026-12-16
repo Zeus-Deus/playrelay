@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "playrelay"
-version = "0.1.0.dev0"
+version = "0.2.0"
 description = "Local semantic gameplay broker, clients and test tools"
 readme = "README.md"
 requires-python = ">=3.10"

@@ -11,7 +11,7 @@ public class PlayRelay : ModuleRules
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
         PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Json" });
         PrivateDependencyModuleNames.AddRange(new[] {
-            "Engine", "InputCore", "Sockets", "Slate", "SlateCore", "RHI", "RenderCore", "ImageCore", "ImageWrapper"
+            "Engine", "NavigationSystem", "InputCore", "Sockets", "Slate", "SlateCore", "RHI", "RenderCore", "ImageCore", "ImageWrapper"
         });
     }
 }

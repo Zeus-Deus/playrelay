@@ -8,13 +8,27 @@ ROOT = Path(__file__).resolve().parents[1]
 ALLOW = {
     "__init__": set(),
     "wire": {"protocol"},
-    "broker": {"protocol", "wire"},
+    "broker": {"protocol", "wire", "director", "media"},
+    "media": {"protocol", "wire"},
+    "scenarios": {"client", "protocol"},
+    "sessions": {"client", "wire", "viewer", "protocol"},
+    "director": {"protocol", "wire"},
     "client": {"protocol", "wire"},
     "viewer": {"protocol", "client", "viewer"},
-    "managed": {"client", "protocol"},
+    "managed": {"client", "protocol", "sessions"},
     "mcp_server": {"protocol", "client", "managed"},
     "projects": {"projects", "client", "managed", "wire"},
-    "__main__": {"protocol", "client", "broker", "mcp_server", "viewer", "managed", "projects"},
+    "__main__": {
+        "protocol",
+        "client",
+        "broker",
+        "mcp_server",
+        "viewer",
+        "managed",
+        "projects",
+        "sessions",
+        "scenarios",
+    },
 }
 
 
@@ -45,6 +59,14 @@ def dependencies(source):
 
 
 class Architecture(unittest.TestCase):
+    def test_compose_contains_transitive_broker_dependencies(self):
+        from playrelay.managed import BROKER_MODULES
+
+        needed = {"__init__", "__main__", "broker", "client"}
+        while added := set().union(*(ALLOW[k] for k in needed - {"__main__"})) - needed - {"protocol"}:
+            needed.update(added)
+        self.assertEqual(set(BROKER_MODULES), needed)
+
     def test_graph_detector_rejects_bypasses(self):
         for invalid in [
             "import playrelay.broker as b",

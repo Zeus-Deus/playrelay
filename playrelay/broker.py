@@ -7,6 +7,8 @@ import secrets
 from contextlib import suppress
 from pathlib import Path
 
+from playrelay.director import Director
+from playrelay.media import Media
 from playrelay.wire import REQUEST_LIMIT, RESPONSE_LIMIT, RelayError, decode, encode, result
 from protocol.operations import MAX_CURSOR, ROLES, VERSION, denial
 
@@ -34,16 +36,21 @@ class _Game:
         self.cursor = 0
         self.advanced = asyncio.Event()
         self.waiters = 0
+        self.director = Director(self.call)
         self.frame: dict | None = None
         self.frame_time = 0.0
+        self.media: Media | None = None
 
     async def call(self, role: str, op: str, args: dict) -> dict:
         if op == "frame":
+            if self.media:
+                return result(decode(self.media.latest()))
             if not self.frame or asyncio.get_running_loop().time() - self.frame_time > 2:
                 raise RelayError("not_ready")
             return self.frame
         if op == "wait":
-            if self.waiters >= 20:
+            limit = 24 if role in ("player", "human") else 20
+            if self.waiters >= limit and not self.director.executing():
                 raise RelayError("busy")
             self.waiters += 1
             try:
@@ -59,7 +66,8 @@ class _Game:
     async def _request(self, role: str, op: str, args: dict) -> dict:
         if self.writer.is_closing():
             raise RelayError("disconnected")
-        if len(self.pending) >= 32:
+        priority = self.director.executing() or op in ("cancel", "takeover", "release", "input")
+        if len(self.pending) >= (32 if priority else 28):
             raise RelayError("busy")
         self.serial += 1
         serial = self.serial
@@ -78,7 +86,7 @@ class _Game:
     async def receive(self, reader: asyncio.StreamReader):
         while line := await _adapter_line(reader):
             message = decode(line)
-            if message.keys() == {"v", "frame"}:
+            if self.media is None and message.keys() == {"v", "frame"}:
                 frame = message["frame"]
                 if (
                     not isinstance(frame, dict)
@@ -108,6 +116,8 @@ class _Game:
             self.pending[serial].set_result(message)
 
     def close(self):
+        if self.media:
+            self.media.close()
         self.writer.close()
         self.advanced.set()
         for reply in self.pending.values():
@@ -200,21 +210,34 @@ class Broker:
                     raise RelayError("too_large") from None
                 request = decode(line, REQUEST_LIMIT)
                 token = request.get("token")
+                media = self._game.media if self._game and not self._game.writer.is_closing() else None
+                if (
+                    media
+                    and token == media.token
+                    and request == {"v": VERSION, "token": token, "op": "publish", "args": {}}
+                ):
+                    await media.receive(reader, writer)
+                    return
                 role = self._tokens.get(token) if isinstance(token, str) else None
                 if not role:
                     raise RelayError("unauthorized")
                 if set(request) != {"v", "token", "op", "args"}:
                     raise RelayError("invalid_request")
                 op, args = request["op"], request["args"]
-                if role == "adapter" and op == "attach" and args == {}:
+                if role == "adapter" and op == "attach" and args in ({}, {"media": "jpeg-v1"}):
                     if self._game is not None:
                         raise RelayError("already_attached")
                     self._game = _Game(writer)
                     try:
-                        writer.write(encode({"v": VERSION, "result": {"lab": self.lab}}))
+                        hello: dict = {"lab": self.lab}
+                        if args:
+                            self._game.media = Media()
+                            hello["media_token"] = self._game.media.token
+                        writer.write(encode({"v": VERSION, "result": hello}))
                         await self._game.receive(reader)
                     finally:
                         self._game.close()
+                        await self._game.director.close()
                         self._game = None
                     return
                 rejected = denial(role, op, args)
@@ -222,14 +245,17 @@ class Broker:
                     raise RelayError(rejected)
                 if not self._game:
                     raise RelayError("no_game")
-                payload = await self._game.call(role, op, args)
+                if op == "frame" and media:
+                    await media.serve(writer)
+                    return
+                payload = await self._game.director.call(role, op, args)
                 response = encode({"v": VERSION, "result": payload})
             except RelayError as exc:
                 response = encode({"v": VERSION, "error": exc.as_dict()})
             writer.write(response)
             await asyncio.wait_for(writer.drain(), 2)
         except (OSError, ValueError, asyncio.TimeoutError):
-            pass
+            writer.transport.abort()
         finally:
             writer.close()
             with suppress(OSError, asyncio.TimeoutError):

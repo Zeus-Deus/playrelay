@@ -32,6 +32,22 @@ jobs:
           cp -R tests/fixtures/unreal/Latch "$RUNNER_TEMP/Latch"
           (cd "$RUNNER_TEMP" && playrelay init Latch && playrelay init Latch --undo)
           diff -r tests/fixtures/unreal/Latch "$RUNNER_TEMP/Latch" --exclude=Plugins
+      - name: Fetch the previous installer for a real upgrade
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 85eccee5a765a2e81e495c0f81e23b3003ea5cae
+          path: previous
+          persist-credentials: false
+      - name: Upgrade a pristine installation and check every managed file
+        run: |
+          source "$RUNNER_TEMP/qa/bin/activate"
+          project="$RUNNER_TEMP/Upgrade"
+          cp -R tests/fixtures/unreal/Latch "$project"
+          (cd previous && python -B -m playrelay init "$project")
+          (cd "$RUNNER_TEMP" && playrelay init "$project" --upgrade)
+          diff -r adapters/unreal/PlayRelay "$project/Plugins/PlayRelay"
+          (cd "$RUNNER_TEMP" && playrelay init "$project" --undo)
+          diff -r tests/fixtures/unreal/Latch "$project" --exclude=Plugins
 
   browser:
     runs-on: ubuntu-latest
@@ -76,6 +92,9 @@ jobs:
           game=adapters/bevy/target/debug/examples/courier
           python -B -m integration.mcp_managed --courier "$game"
           python -B -m integration.mcp_managed --compose --courier "$game"
+          python -B -m integration.sessions --courier "$game"
+          python -B -m integration.sessions --courier "$game" --compose
+          python -B -m integration.scenarios --bevy "$game"
       - name: Install a separate runner for an existing Bevy package
         run: |
           source "$RUNNER_TEMP/managed/bin/activate"
@@ -88,6 +107,8 @@ jobs:
           cargo clippy --locked --manifest-path "$runner" --all-targets -- -D warnings
           cargo test --manifest-path "$project/Cargo.toml"
           python -B -m adapters.bevy.runner.verify --binary "$CARGO_TARGET_DIR/debug/playrelay-runner"
+          python -B -m integration.continuity "$CARGO_TARGET_DIR/debug/playrelay-runner" --targets gate beacon --objective 'Harbor safe'
+          python -B -m integration.continuity "$CARGO_TARGET_DIR/debug/playrelay-runner" --targets gate beacon --objective 'Harbor safe' --explore --compose
           diff tests/fixtures/bevy/Cargo.toml "$project/Cargo.toml"
 
   godot:
@@ -103,6 +124,7 @@ jobs:
           echo "df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893  $archive" | sha256sum --check
           unzip -q "$archive" -d "$RUNNER_TEMP"
           python3 -B -m integration.godot --binary "$RUNNER_TEMP/${archive%.zip}"
+          python3 -B -m integration.scenarios --godot "$RUNNER_TEMP/${archive%.zip}"
           python3 -m venv "$RUNNER_TEMP/player"
           source "$RUNNER_TEMP/player/bin/activate"
           python -m pip install '.[mcp]'
@@ -110,5 +132,6 @@ jobs:
           cp -R tests/fixtures/godot "$project"
           python -B -m integration.projects "$project" --runtime "$RUNNER_TEMP/${archive%.zip}"
           python -B -m integration.projects "$project" --runtime "$RUNNER_TEMP/${archive%.zip}" --stdio
+          python -B -m integration.continuity "$RUNNER_TEMP/${archive%.zip}" --godot adapters/godot --objective Open
           playrelay init "$project" --undo
           diff tests/fixtures/godot/project.godot "$project/project.godot"

@@ -50,6 +50,53 @@ class BrokerTests(unittest.IsolatedAsyncioTestCase):
         writer.write(encode({"v": 1, "id": 1, "result": {"tick": 27}}))
         self.assertEqual(await call, {"tick": 27})
 
+    async def test_saturated_spectator_waits_cannot_abort_player_plan(self):
+        reader, writer = await self.attach()
+        waits = [
+            asyncio.create_task(self.send("spectator", "wait", {"after": 0, "timeout_ms": 1800}))
+            for _ in range(20)
+        ]
+        try:
+            for _ in range(100):
+                if self.broker._game.waiters == 20:
+                    break
+                await asyncio.sleep(0.005)
+            self.assertEqual(self.broker._game.waiters, 20)
+            plan = asyncio.create_task(
+                self.send(
+                    "player", "plan", {"lease": "one", "steps": [{"action": "approach", "target": "gate"}]}
+                )
+            )
+            view = {
+                "tick": 1,
+                "lease": "one",
+                "driver": "agent",
+                "entities": [{"id": "gate", "in_range": False}],
+            }
+
+            async def answer(expected, result):
+                packet = decode(await asyncio.wait_for(reader.readline(), 1))
+                self.assertEqual((packet["role"], packet["op"]), ("player", expected))
+                writer.write(encode({"v": 1, "id": packet["id"], "result": result}))
+
+            await answer("describe", {"actions": [{"name": "approach", "permission": "player"}]})
+            await answer("observe", view)
+            self.assertEqual((await plan)[0]["result"]["state"], "running")
+            await answer("observe", view)
+            await answer("act", {"tick": 2, "seq": 0})
+            await answer("events", {"events": [{"kind": "arrived", "tick": 7, "seq": 1}]})
+            view["entities"][0]["in_range"] = True
+            await answer("observe", view)
+            status = await self.send("player", "progress", {"timeout_ms": 200})
+            self.assertEqual(status[0]["result"]["state"], "done")
+            direct = asyncio.create_task(self.send("player", "wait", {"after": 0, "timeout_ms": 1}))
+            await answer("events", {"events": []})
+            self.assertTrue((await direct)[0]["result"]["timed_out"])
+        finally:
+            for task in waits:
+                task.cancel()
+            await asyncio.gather(*waits, return_exceptions=True)
+
     async def test_roles_are_authoritative_at_ingress_even_for_raw_clients(self):
         for role, op, args, extra, code in [
             ("player", "inspect", {}, {}, "forbidden"),

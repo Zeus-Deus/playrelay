@@ -30,7 +30,7 @@ def serve(client: Client | ManagedPlayer) -> None:
     async def dispatch(op: str, arguments: dict) -> dict:
         # Cancellation stops delivery, not a blocking socket call. The worker owns
         # its slot until completion, but must not keep the process alive on EOF.
-        slots = waits if op == "wait" else controls
+        slots = waits if op in ("wait", "progress") else controls
         result: Future[dict] = Future()
 
         def invoke():

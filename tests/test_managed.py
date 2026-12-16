@@ -12,6 +12,54 @@ from playrelay.managed import ManagedPlayer
 
 
 class Managed(unittest.TestCase):
+    def setUp(self):
+        home = TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        private = patch.dict(os.environ, HOME=home.name)
+        private.start()
+        self.addCleanup(private.stop)
+
+    def test_does_not_advertise_replaced_adapter_ticket(self):
+        with TemporaryDirectory() as tmp, patch("tempfile.tempdir", tmp):
+            player = ManagedPlayer()
+            try:
+                ticket = Path(player.call("start")["adapter_ticket"])
+                ticket.unlink()
+                ticket.symlink_to(ticket.with_name("human.json"))
+                for op in ("status", "start"):
+                    with self.assertRaises(RelayError) as error:
+                        player.call(op)
+                    self.assertEqual(error.exception.code, "invalid_ticket")
+            finally:
+                player.close()
+            self.assertTrue(ticket.is_symlink())
+
+    def test_rejects_symlink_before_publishing_spectator(self):
+        from playrelay import managed
+
+        ready = managed._ready
+        player = ManagedPlayer()
+        self.addCleanup(player.close)
+
+        def substitute(*args):
+            self.assertTrue(ready(*args))
+            assert player._root is not None
+            spectator = player._root / "seat" / "spectator.json"
+            original = player._root / "moved"
+            spectator.rename(original)
+            spectator.symlink_to(original)
+            return True
+
+        with (
+            TemporaryDirectory() as tmp,
+            patch("tempfile.tempdir", tmp),
+            patch.object(managed, "_ready", substitute),
+        ):
+            with self.assertRaises(RelayError) as error:
+                player.call("start")
+            self.assertEqual(error.exception.code, "invalid_ticket")
+            self.assertFalse(player.call("status")["running"])
+
     def test_dead_broker_retires_tickets_before_restart(self):
         player = ManagedPlayer()
         self.addCleanup(player.close)

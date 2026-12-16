@@ -4,6 +4,7 @@ import json
 import os
 import selectors
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -12,6 +13,7 @@ import time
 from contextlib import suppress
 from pathlib import Path
 
+from playrelay import sessions
 from playrelay.client import Client, RelayError
 from protocol.operations import ROLES
 
@@ -25,7 +27,14 @@ def _tool(description, read_only=False):
 
 
 # These are local host operations. Never send them across the game protocol.
+BROKER_MODULES = ("__init__", "__main__", "broker", "client", "wire", "director", "media")
+
 LIFECYCLE = {
+    "sessions": _tool(
+        "List live local managed brokers and resource use. This process controls only its own seat; "
+        "chats sharing a process share that seat. Use status to identify this owner.",
+        True,
+    ),
     "status": _tool(
         "Check whether this broker is running and a game is attached. Does not start anything.", True
     ),
@@ -43,6 +52,24 @@ LIFECYCLE = {
 def _identity(path):
     info = path.lstat()
     return info.st_dev, info.st_ino, info.st_ctime_ns
+
+
+def _private(info, *, directory=False):
+    kind = stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+    if not kind or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise RelayError("invalid_ticket")
+    return info.st_dev, info.st_ino, info.st_ctime_ns
+
+
+def _load_role(path, identity, role):
+    # Pin the checked file through parsing, even if a pathname is replaced during startup.
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), "rb") as file:
+        if _private(os.fstat(file.fileno())) != identity:
+            raise RelayError("invalid_ticket")
+        client = Client(f"/proc/self/fd/{file.fileno()}" if sys.platform == "linux" else path)
+        if client.role != role or _identity(path) != identity:
+            raise RelayError("invalid_ticket")
+        return client
 
 
 def _ready(stream, timeout):
@@ -68,6 +95,8 @@ class ManagedPlayer:
     role = "player"
 
     def __init__(self, *, compose=False):
+        self._owner = sessions.identity()
+        self._publication: sessions.Publication | None = None
         self.backend = "compose" if compose else "native"
         self._lock = threading.Lock()
         self._closed = False
@@ -88,7 +117,7 @@ class ManagedPlayer:
         self._code = tempfile.TemporaryDirectory(prefix="relay-code-")
         code = Path(self._code.name).resolve()
         for package, files in {
-            "playrelay": ("__init__", "__main__", "broker", "client", "wire"),
+            "playrelay": BROKER_MODULES,
             "protocol": ("__init__", "operations", "seat"),
         }.items():
             (code / package).mkdir()
@@ -160,14 +189,26 @@ class ManagedPlayer:
                     "start_failed", f"{self.backend} broker did not become ready. Check the runtime."
                 )
             files = [seat / f"{r}.json" for r in (*ROLES, "adapter") if r != "developer"]
-            self._files = {p: _identity(p) for p in [*files, seat / ".gitignore"]}
-            self._client = Client(seat / "player.json")
+            _private(self._root.lstat(), directory=True)
+            _private(seat.lstat(), directory=True)
+            self._files = {p: _private(p.lstat()) for p in [*files, seat / ".gitignore"]}
+            player = seat / "player.json"
+            self._client = _load_role(player, self._files[player], "player")
+            if sys.platform == "linux":
+                path = seat / "spectator.json"
+                spectator = _load_role(path, self._files[path], "spectator")
+                self._publication = sessions.Publication(
+                    self._owner["owner_id"], self.backend, self._process, spectator
+                )
             return self._status()
         except BaseException:
             self._stop()
             raise
 
     def _stop(self):
+        if self._publication is not None:
+            self._publication.close()
+            self._publication = None
         proc = self._process
         if proc is not None:
             proc.stdin.close()
@@ -200,24 +241,40 @@ class ManagedPlayer:
             self._root = None
 
     def _status(self):
-        status = {"backend": self.backend, "running": False, "attached": False}
+        status = {**self._owner, "backend": self.backend, "running": False, "attached": False}
         if self._client is not None:
+            assert self._root is not None
             try:
                 self._client.call("describe")
                 status["attached"] = True
             except RelayError as exc:
                 if exc.code != "no_game":
                     raise
-            status.update(running=True, adapter_ticket=str(self._root / "seat" / "adapter.json"))
+            ticket = self._root / "seat" / "adapter.json"
+            _private(self._root.lstat(), directory=True)
+            _private(ticket.parent.lstat(), directory=True)
+            if _private(ticket.lstat()) != self._files[ticket]:
+                raise RelayError("invalid_ticket")
+            status.update(running=True, adapter_ticket=str(ticket))
+            if self._publication is not None:
+                status["session_id"] = self._publication.session_id
         return status
 
     def call(self, op, **args):
+        if os.getpid() != self._owner["owner_pid"] or self._closed:
+            raise RelayError("disconnected")
+        if op in LIFECYCLE and args:
+            raise RelayError("invalid_arguments")
+        # Discovery is independent of this owner's broker, even if a peer stalls.
+        if op == "sessions":
+            try:
+                return sessions.catalog()
+            except OSError:
+                raise RelayError("lifecycle_error", "Cannot discover local sessions.") from None
         with self._lock:
             if self._closed:
                 raise RelayError("disconnected")
             if op in LIFECYCLE:
-                if args:
-                    raise RelayError("invalid_arguments")
                 try:
                     if op == "stop" or (self._process and self._process.poll() is not None):
                         self._stop()
@@ -229,12 +286,14 @@ class ManagedPlayer:
                         "lifecycle_error", "Check broker startup and session cleanup."
                     ) from None
             client = self._client
-            if client is None or self._process.poll() is not None:
+            if client is None or self._process is None or self._process.poll() is not None:
                 raise RelayError("not_running", "Call relay_start first, then connect a development game.")
         # Never hold the lifecycle lock across a game wait. Never retry against a new generation.
         return client.call(op, **args)
 
     def close(self):
+        if os.getpid() != self._owner["owner_pid"]:
+            return
         with self._lock:
             self._closed = True
             self._stop()

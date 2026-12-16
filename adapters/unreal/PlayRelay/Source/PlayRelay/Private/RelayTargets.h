@@ -1,9 +1,8 @@
 #pragma once
 
-class APawn;
+#include "PlayRelayPawn.h"
 
 namespace PlayRelay
 {
-class FPawnWorld;
-void BindTargets(FPawnWorld& Binding, APawn& Pawn);
+TArray<FPawnTarget> DiscoverTargets(APawn& Pawn);
 }

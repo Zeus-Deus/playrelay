@@ -2,6 +2,7 @@
 
 #include "Dom/JsonValue.h"
 #include "HAL/PlatformTime.h"
+#include "Misc/App.h"
 #include "Misc/CommandLine.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "RelayChannel.h"
@@ -229,7 +230,12 @@ public:
             return Success(Report);
         }
         if (Op == TEXT("profile") && bDebug)
-            return Success(Stamp(Profile.Report()));
+        {
+            auto Report = Profile.Report();
+            if (Video && Video->IsBound())
+                Report->SetObjectField(TEXT("video"), Video->Report());
+            return Success(Stamp(Report));
+        }
         if (Role == TEXT("developer"))
             return Develop(Op, Args, static_cast<int64>(Message.GetNumberField(TEXT("id"))),
                            Driver == EDriver::Agent && Lease == Credential);
@@ -335,15 +341,8 @@ public:
             if (!Channel.Send(Notify))
                 Channel.Close();
         }
-        if (Channel.IsReady() && Video && !Channel.IsBackedUp())
-        {
-            if (auto Frame = Video->Take())
-            {
-                auto Envelope = MakeShared<FJsonObject>();
-                Envelope->SetObjectField(TEXT("frame"), Frame);
-                Channel.Send(Envelope);
-            }
-        }
+        if (Channel.IsReady() && Video && !Video->IsBound())
+            Video->Bind(Channel.GetPort(), Channel.GetMediaToken());
         if (!Channel.IsOpen() || !Channel.Flush())
         {
             ResetLab();
@@ -379,10 +378,11 @@ bool FSession::Unregister(const FString& Id)
 
 bool FSession::Connect(const FString& Ticket)
 {
-    if (!Impl->Channel.Open(Ticket))
+    const bool bVideo = FParse::Param(FCommandLine::Get(), TEXT("PlayRelayVideo")) && FApp::CanEverRender();
+    if (!Impl->Channel.Open(Ticket, bVideo))
         return false;
     Impl->Sent = 0;
-    if (FParse::Param(FCommandLine::Get(), TEXT("PlayRelayVideo")))
+    if (bVideo)
         Impl->Video = MakeUnique<FVideo>();
     Impl->Handoff(EDriver::Agent);
     return true;

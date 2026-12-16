@@ -22,6 +22,8 @@ bool ALatchDoor::TryInteract(APawn* Player)
 {
     if (!IsValid(Player) || !Player->IsPlayerControlled() || IsHidden() || GetDistanceTo(Player) > 160)
         return false;
+    if (OnUse)
+        return OnUse(*Player);
     if (bLocked)
     {
         UE_LOG(LogTemp, Display, TEXT("Latch: locked"));
@@ -47,6 +49,11 @@ void ALatchMode::BeginPlay()
     APawn* Pawn = PC->GetPawn();
     CastChecked<UFloatingPawnMovement>(Pawn->GetMovementComponent())->MaxSpeed = 360;
     PC->SetControlRotation(FRotator::ZeroRotator);
+    if (FParse::Param(FCommandLine::Get(), TEXT("LatchRooms")))
+    {
+        BuildRooms(Pawn->GetActorLocation());
+        return;
+    }
     const bool bMarked = !FParse::Param(FCommandLine::Get(), TEXT("NoMarkers"));
     auto* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
     auto Door = [&](int32 X, int32 Y, const TCHAR* Tag)
@@ -76,6 +83,8 @@ void ALatchMode::Tick(float DeltaSeconds)
         return;
     }
     auto* PC = GetWorld()->GetFirstPlayerController();
+    if (Shutter && PC && PC->GetPawn() && PC->GetPawn()->GetActorLocation().X > Shutter->X - 350)
+        DropShutter();
     if (PC && PC->WasInputKeyJustPressed(EKeys::E))
         for (TActorIterator<ALatchDoor> Door(GetWorld()); Door; ++Door)
             if (Door->TryInteract(PC->GetPawn()))

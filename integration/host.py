@@ -43,6 +43,7 @@ def launch_command(options):
         "-NoLiveCoding",
         "-NoSteam",
         "-NoSaveConfig",
+        "-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocol.ModelContextProtocolSettings]:bAutoStartServer=False",
         "-windowed",
         "-ResX=1280",
         "-ResY=720",

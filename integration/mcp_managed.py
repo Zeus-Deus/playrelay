@@ -41,7 +41,7 @@ async def call(session, op, *, error=None, **args):
 async def lifecycle(*flags):
     async with connect(*flags) as session:
         tools = {t.name for t in (await session.list_tools()).tools}
-        expected = set(tools_for("player")) | {"start", "status", "stop"}
+        expected = set(tools_for("player")) | {"start", "status", "stop", "sessions"}
         if tools != {"relay_" + name for name in expected}:
             raise AssertionError("wrong managed tool set")
         await call(session, "start", path=".", error="invalid_arguments")
@@ -76,7 +76,16 @@ async def lifecycle(*flags):
                 raise AssertionError("unexpected broker isolation")
         if not ticket.is_absolute() or not ticket.is_file() or (ticket.parent / "developer.json").exists():
             raise AssertionError("invalid or privileged session")
-        if set(first) != {"running", "backend", "attached", "adapter_ticket"}:
+        if set(first) != {
+            "running",
+            "backend",
+            "attached",
+            "adapter_ticket",
+            "owner_id",
+            "session_id",
+            "label",
+            "owner_pid",
+        }:
             raise AssertionError("unexpected session disclosure")
         await call(session, "describe", error="no_game")
         await call(session, "stop", error="invalid_arguments", force=True)

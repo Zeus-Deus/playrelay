@@ -14,6 +14,7 @@ public:
     UFUNCTION(BlueprintCallable)
     bool TryInteract(APawn* Player);
     bool bLocked = false;
+    TFunction<bool(APawn&)> OnUse;
 };
 
 UCLASS()
@@ -24,4 +25,9 @@ public:
     ALatchMode();
     virtual void BeginPlay() override;
     virtual void Tick(float DeltaSeconds) override;
+
+private:
+    void BuildRooms(const FVector& Start);
+    TOptional<FVector> Shutter;
+    void DropShutter();
 };

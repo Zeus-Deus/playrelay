@@ -72,7 +72,8 @@ private:
             if (auto* Floating = Cast<UFloatingPawnMovement>(Actor.GetMovementComponent()))
                 Floating->StopMovementImmediately();
         };
-        BindTargets(*Binding, Pawn);
+        Binding->Discover = DiscoverTargets;
+        Binding->bUseNavigation = true;
         Session = MakeUnique<FSession>(FApp::GetProjectName(), *Binding);
         if (!Session->Register(Binding->Movement()) || !Session->Connect(Ticket))
         {

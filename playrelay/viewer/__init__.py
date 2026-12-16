@@ -25,6 +25,15 @@ _KEYS = {"up", "down", "left", "right", "interact", "menu", "restart"}
 _FIELDS = {"/takeover": {"seq"}, "/release": {"seq", "grant"}, "/input": {"seq", "grant", "keys"}}
 
 
+def public_state(state):
+    match state:
+        case {"objective": str(goal), "driver": str(driver), "ui": dict(ui)}:
+            menu = ui.get("menu", ui.get("paused"))
+            if type(menu) is bool:
+                return {"objective": goal, "driver": driver, "ui": {"menu": menu}}
+    raise ValueError("Invalid spectator state")
+
+
 def serve(
     client: Client,
     *,
@@ -249,7 +258,7 @@ class _Handler(BaseHTTPRequestHandler):
             if data:
                 return self.reply(400)
             try:
-                state = server.client.call("observe")
+                state = public_state(server.client.call("observe"))
                 public = {
                     "driver": state["driver"],
                     "objective": state["objective"],

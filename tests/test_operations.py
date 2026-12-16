@@ -8,7 +8,9 @@ class Operations(unittest.TestCase):
         from protocol.operations import tools_for
 
         reads = {"describe", "observe", "events", "wait"}
-        self.assertEqual(set(tools_for("player")), reads | {"act", "cancel"})
+        self.assertEqual(
+            set(tools_for("player")), reads | {"act", "cancel", "plan", "progress", "explore", "discover"}
+        )
         self.assertEqual(set(tools_for("spectator")), reads | {"frame"})
         self.assertEqual(tools_for("unknown"), {})
         self.assertTrue(all(tool["readOnly"] for tool in tools_for("inspector").values()))

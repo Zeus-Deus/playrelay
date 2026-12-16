@@ -18,7 +18,9 @@ hermes plugins install https://github.com/Zeus-Deus/playrelay --yes-deps --enabl
 
 Check `hermes plugins list` for **playrelay · enabled**. Without dependency approval, a non-interactive install can leave the plugin disabled. Hermes manages its own copy. No separate checkout, skill, Docker service or special projects folder is required. The first launch downloads the MCP SDK. [Other MCP clients and Docker Compose →](docs/running.md#managed-mcp)
 
-**Verify setup.** In a fresh Hermes session, find the nine PlayRelay tools. Call `relay_status`. If idle, call `relay_start`, check for `running: true` and `attached: false`, then call `relay_stop` and confirm `running: false`. Don't stop an existing session. This tests the connection, not gameplay.
+Already installed from Git? Finish any active game first. In the intended profile, run `hermes plugins update playrelay` and restart the MCP client. An update does **not** rewrite your game or upgrade a copied broker. [Updating an existing project →](docs/projects.md#update-an-existing-project)
+
+**Verify setup.** In a fresh session, find `relay_plan` and `relay_sessions`. Call `relay_status`. If idle, call `relay_start`, check for `running: true` and `attached: false`, then call `relay_stop` and confirm `running: false`. Don't stop an existing session. This tests the connection, not gameplay.
 
 ## Connect a game
 
@@ -34,7 +36,13 @@ playrelay init ./MyGame            # install the development binding
 playrelay run ./MyGame --check     # build, connect, check live ticks and exit
 ```
 
-To play through Hermes, call `relay_start`, then run `playrelay run ./MyGame --ticket "$TICKET"` with the returned `adapter_ticket` path. Keep the command running. `relay_describe` lists actions, `relay_observe` reads the world, and `relay_act` starts a goal. Check the outcome with `relay_wait` or `relay_events`. Use `relay_cancel` to interrupt a goal and `relay_stop` to disconnect.
+To play through Hermes, call `relay_start`, then run `playrelay run ./MyGame --ticket "$TICKET"` with the returned `adapter_ticket` path. Keep the command running. Ask the agent:
+
+> Explore what you can reach. Queue a short route and plan the next leg while moving. Check what changed after each interaction. Stop if I take over, and report any place you got stuck.
+
+`relay_discover` shows what the player can see. `relay_explore` visits nearby targets. `relay_plan` queues actions; `relay_progress` tells you when to add more. `relay_cancel` interrupts the route and `relay_stop` disconnects. [How to keep moving →](docs/continuous-play.md)
+
+Use [sessions](docs/sessions.md) to find a game to watch, or [save a repeatable test](docs/scenarios.md) instead of asking the model to repeat a route.
 
 PlayRelay can install the bridge, but **the game decides which targets and actions a player can use**. See [Unreal](docs/unreal-binding.md), [Godot](docs/godot-binding.md) and [Bevy](docs/bevy-binding.md) for the binding contracts. Existing integrations can use `init --custom`.
 
@@ -49,7 +57,8 @@ Tested on Linux with Unreal 5.9.0, Godot 4.8 and Bevy 0.20.1. The managed player
 
 | Goal | Exercise | Evidence and scope |
 | --- | --- | --- |
-| Keep moving during inference | [Shared seat scenario](integration/seat.py) | One goal, a silent client, advancing ticks and displacement. Unreal also tests a possessed pawn. |
+| Keep moving during inference | [Queue and handoff](integration/continuity.py) · [Rolling refill](integration/lookahead.py) | The game executes while a client thinks ahead. A depleted queue stops safely. |
+| Separate control and video | [Media](docs/media.md) | Unreal transport and compatibility limits. |
 | Interrupt and resume | [Local keyboard](integration/native.py) · [MCP + browser](integration/control.py) | Takeover cancels motion, held keys expire, old commands fail. A spectator gets no steering lease. |
 | Explain a refusal | [Diagnostics](integration/diagnostics.py) | Compare player feedback with the inspector's event route and rolling timing samples. |
 | Reproduce and correct an interaction | [Simulation lab](integration/lab.py) · [Fresh-process check](integration/regression.py) | Signal Garden only: compare a recorded failure with a rule change, then verify the result in play. |

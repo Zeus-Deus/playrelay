@@ -1,5 +1,6 @@
 """Trusted CLI-only project setup. No game code is executed during initialization."""
 
+import hashlib
 import json
 import os
 import re
@@ -124,12 +125,49 @@ def _apply(root, additions, descriptor, before, after, undo):
                     parent.rmdir()
 
 
-def initialize(path, *, custom=False, example=None, dry_run=False, undo=False):
+def _upgrade(project, dry_run):
+    # Digest of the complete automatic plugin installation from 85eccee, not a mutable project claim.
+    baseline = {"unreal": "c71b963a0395399359032da378d2acf34e56a259bcc5783412f1a49ada153b9b"}
+    sources = assets(project)
+    old = {}
+    for name in sorted(sources):
+        path = _checked(project.root, name)
+        if path.exists():
+            old[name] = path.read_bytes()
+    if old == sources:
+        return []
+    digest = hashlib.sha256()
+    for name, data in old.items():
+        digest.update(name.as_posix().encode() + b"\0" + hashlib.sha256(data).digest())
+    if digest.hexdigest() != baseline.get(project.engine):
+        raise RelayError("modified", "Not a pristine supported installation. Merge changes manually.")
+    changes = {name: data for name, data in sources.items() if old.get(name) != data}
+    if not dry_run:
+        applied = []
+        try:
+            for name in changes.keys() & old.keys():
+                _replace(_checked(project.root, name), old[name], changes[name])
+                applied.append(name)
+            additions = {name: changes[name] for name in changes.keys() - old.keys()}
+            _apply(project.root, additions, project.file, None, None, False)
+        except BaseException:
+            for name in reversed(applied):
+                _replace(_checked(project.root, name), changes[name], old[name])
+            raise
+    return list(map(str, changes))
+
+
+def initialize(path, *, custom=False, example=None, dry_run=False, undo=False, upgrade=False):
     project = detect(path)
     root = project.root
     with exclusive(project):
         meta = _checked(root, META)
         present = meta.is_file()
+        if upgrade:
+            config = configuration(project)
+            if config["mode"] != "auto" or custom or example or undo:
+                raise RelayError("custom_binding", "Upgrade is only for an unmodified automatic binding.")
+            return {**config, "changes": _upgrade(project, dry_run), "dry_run": dry_run, "upgrade": True}
         if present or undo:
             config = configuration(project)
             if (custom and config["mode"] != "custom") or (example and config["example"] != example):

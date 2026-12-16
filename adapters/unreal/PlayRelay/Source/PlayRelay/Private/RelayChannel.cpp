@@ -1,5 +1,6 @@
 #include "RelayChannel.h"
 
+#include "Algo/AllOf.h"
 #include "IPAddress.h"
 #include "Misc/FileHelper.h"
 #include "Policies/CondensedJsonPrintPolicy.h"
@@ -18,7 +19,25 @@ static TSharedPtr<FJsonObject> Parse(const FString& Text)
     return FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Result) ? Result : nullptr;
 }
 
-bool FChannel::Open(const FString& Ticket)
+FUniqueSocket ConnectLoopback(ISocketSubsystem& Sockets, int32 Port)
+{
+    const auto Endpoint = Sockets.CreateInternetAddr(FNetworkProtocolTypes::IPv4);
+    Endpoint->SetLoopbackAddress();
+    Endpoint->SetPort(Port);
+    auto Socket = Sockets.CreateUniqueSocket(NAME_Stream, TEXT("PlayRelay"), FNetworkProtocolTypes::IPv4);
+    if (!Socket || !Socket->SetNonBlocking(true))
+        return {};
+    Socket->SetNoDelay(true);
+    if (!Socket->Connect(*Endpoint))
+    {
+        const auto Error = Sockets.GetLastErrorCode();
+        if (Error != SE_EWOULDBLOCK && Error != SE_EINPROGRESS)
+            return {};
+    }
+    return Socket;
+}
+
+bool FChannel::Open(const FString& Ticket, bool bVideo)
 {
     if (IsOpen() || Ticket.IsEmpty() || IFileManager::Get().FileSize(*Ticket) > 1024)
         return false;
@@ -26,7 +45,7 @@ bool FChannel::Open(const FString& Ticket)
     if (!FFileHelper::LoadFileToString(Text, *Ticket))
         return false;
     const auto Config = Parse(Text);
-    int32 Version, Port;
+    int32 Version;
     FString Role, Token;
     if (!Config || !Config->TryGetNumberField(TEXT("v"), Version) || Version != 1 ||
         !Config->TryGetNumberField(TEXT("port"), Port) || Port < 1 || Port > 65535 ||
@@ -36,36 +55,28 @@ bool FChannel::Open(const FString& Ticket)
     ISocketSubsystem* Sockets = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
     if (!Sockets)
         return false;
-    const auto Endpoint = Sockets->CreateInternetAddr(FNetworkProtocolTypes::IPv4);
-    Endpoint->SetLoopbackAddress();
-    Endpoint->SetPort(Port);
-    Socket = Sockets->CreateUniqueSocket(NAME_Stream, TEXT("PlayRelay"), FNetworkProtocolTypes::IPv4);
-    if (!Socket || !Socket->SetNonBlocking(true))
-    {
-        Close();
+    Socket = ConnectLoopback(*Sockets, Port);
+    if (!Socket)
         return false;
-    }
-    Socket->SetNoDelay(true);
-    if (!Socket->Connect(*Endpoint))
-    {
-        const auto Error = Sockets->GetLastErrorCode();
-        if (Error != SE_EWOULDBLOCK && Error != SE_EINPROGRESS)
-        {
-            Close();
-            return false;
-        }
-    }
     Deadline = FPlatformTime::Seconds() + 3.0;
     auto Hello = MakeShared<FJsonObject>();
     Hello->SetStringField(TEXT("op"), TEXT("attach"));
     Hello->SetStringField(TEXT("token"), Token);
-    Hello->SetObjectField(TEXT("args"), MakeShared<FJsonObject>());
-    return Send(Hello);
+    auto Args = MakeShared<FJsonObject>();
+    if (bVideo)
+        Args->SetStringField(TEXT("media"), TEXT("jpeg-v1"));
+    Hello->SetObjectField(TEXT("args"), Args);
+    // The first rendered tick may arrive after the broker's handshake timeout.
+    if (Send(Hello) && Flush())
+        return true;
+    Close();
+    return false;
 }
 
 void FChannel::Close()
 {
     Socket.Reset();
+    MediaToken.Reset();
     In.Reset();
     Out.Reset();
     Offset = 0;
@@ -74,8 +85,6 @@ void FChannel::Close()
 
 bool FChannel::Read(TFunctionRef<TSharedPtr<FJsonObject>(const FJsonObject&)> Dispatch)
 {
-    if (!bReady && FPlatformTime::Seconds() > Deadline)
-        return false;
     if (In.Num() < RequestLimit && Socket->Wait(ESocketWaitConditions::WaitForRead, FTimespan::Zero()))
     {
         uint8 Bytes[16384];
@@ -105,6 +114,10 @@ bool FChannel::Read(TFunctionRef<TSharedPtr<FJsonObject>(const FJsonObject&)> Di
             const TSharedPtr<FJsonObject>* Result;
             if (!Message->TryGetObjectField(TEXT("result"), Result) || !(*Result)->TryGetBoolField(TEXT("lab"), bLab))
                 return false;
+            FString Token;
+            if ((*Result)->TryGetStringField(TEXT("media_token"), Token) && Token.Len() == 64 &&
+                Algo::AllOf(Token, [](TCHAR Ch) { return FChar::IsHexDigit(Ch); }))
+                MediaToken = MoveTemp(Token);
             bReady = true;
             continue;
         }
@@ -119,7 +132,7 @@ bool FChannel::Read(TFunctionRef<TSharedPtr<FJsonObject>(const FJsonObject&)> Di
             return false;
     }
     In.RemoveAt(0, Used, EAllowShrinking::No);
-    return In.Num() < RequestLimit || In.Contains('\n');
+    return (bReady || FPlatformTime::Seconds() <= Deadline) && (In.Num() < RequestLimit || In.Contains('\n'));
 }
 
 bool FChannel::Send(const FObject& Message)
@@ -139,7 +152,7 @@ bool FChannel::Send(const FObject& Message)
 
 bool FChannel::Flush()
 {
-    if (IsBackedUp() && Socket->Wait(ESocketWaitConditions::WaitForWrite, FTimespan::Zero()))
+    if (Out.Num() > Offset && Socket->Wait(ESocketWaitConditions::WaitForWrite, FTimespan::Zero()))
     {
         int32 Sent = 0;
         if (!Socket->Send(Out.GetData() + Offset, Out.Num() - Offset, Sent))

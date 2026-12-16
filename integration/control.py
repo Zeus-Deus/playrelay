@@ -94,16 +94,31 @@ async def exercise(game):
                     require(not await spectator.locator("#handoff").is_visible(), "spectator got controls")
                     page = await page_for(browser, invitation)
                     lease = before["lease"]
-                    started = await call(client, "act", action="approach", target="gate", lease=lease)
-                    waiting = asyncio.create_task(
-                        call(client, "wait", after=started["seq"], timeout_ms=3000)
+                    started = await call(
+                        client,
+                        "plan",
+                        lease=lease,
+                        steps=[{"action": "approach", "target": "gate"}] * 2,
                     )
                     await asyncio.sleep(0.25)
                     moving = await call(client, "observe")
                     require(moving["self"] != before["self"] and moving["goal"] == "gate", "not moving")
+                    waiting = asyncio.create_task(
+                        call(client, "wait", after=moving["seq"], timeout_ms=3000)
+                    )
+                    finishing = asyncio.create_task(
+                        call(client, "progress", id=started["id"], timeout_ms=3000)
+                    )
                     await page.locator("#handoff").click()
                     wake = await waiting
                     require(any(e["kind"] == "handoff" for e in wake["events"]), "handoff did not wake MCP")
+                    result = await finishing
+                    require(
+                        result["state"] == "cancelled"
+                        and not result["completed"]
+                        and "started" not in result["steps"][1],
+                        "queued movement survived takeover",
+                    )
                     taken = await call(client, "observe")
                     require(taken["driver"] == "human" and not taken["goal"], "takeover failed")
                     await page.get_by_role("button", name="Hand back", exact=True).wait_for()
@@ -137,6 +152,7 @@ async def exercise(game):
                     return {
                         "engine": game.info["engine"],
                         "protocol": protocol,
+                        "interrupted_plan": result["state"],
                         "before": before["self"],
                         "taken": taken["self"],
                         "after_keys": moved["self"],

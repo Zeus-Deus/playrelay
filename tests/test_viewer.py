@@ -186,6 +186,15 @@ class Viewer(TestCase):
         self.assertEqual(json.loads(body), {"driver": "agent", "objective": "Explore", "menu": False})
         self.assertEqual(self.peer.calls, [("frame", {}), ("frame", {}), ("observe", {})])
 
+    def test_auto_bound_pause_state_without_menu_flag(self):
+        token = self.open()
+        with patch.object(
+            self.peer, "call", return_value={"driver": "agent", "objective": "Open", "ui": {"paused": True}}
+        ):
+            status, _, body = self.request("/observe", token)
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(body)["menu"])
+
     def test_unavailable_stream_does_not_expose_internal_errors(self):
         token = self.open()
         self.peer.error = ConnectionError("sensitive message")

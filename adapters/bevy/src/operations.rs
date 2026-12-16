@@ -18,6 +18,7 @@ fn describe<G: Game>() -> Value {
         .collect();
     json!({
         "game": G::NAME, "engine": "Bevy 0.20.1", "rate": G::RATE,
+        "adapter_release": "0.3.0",
         "actions": actions, "keys": G::KEYS,
         "capabilities": ["observe", "events", "wait", "act", "cancel", "takeover", "input", "release", "inspect"]
     })

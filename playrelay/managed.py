@@ -15,6 +15,7 @@ from pathlib import Path
 
 from playrelay import sessions
 from playrelay.client import Client, RelayError
+from playrelay.version import RELEASE
 from protocol.operations import ROLES
 
 
@@ -27,7 +28,7 @@ def _tool(description, read_only=False):
 
 
 # These are local host operations. Never send them across the game protocol.
-BROKER_MODULES = ("__init__", "__main__", "broker", "client", "wire", "director", "media")
+BROKER_MODULES = ("__init__", "__main__", "broker", "client", "wire", "director", "media", "version")
 
 LIFECYCLE = {
     "sessions": _tool(
@@ -40,8 +41,9 @@ LIFECYCLE = {
     ),
     "start": _tool(
         "Start or reuse this player's private broker. For a trusted, initialized project, a coding agent "
-        "can run playrelay run PROJECT --ticket PATH in the background using the returned adapter_ticket "
-        "path. Do not read the file. Check status then describe the game's actions."
+        "can launch with this installation's CLI: playrelay run PROJECT --ticket PATH. For a Hermes Git "
+        "install use python3 -IB PLUGIN_DIR run PROJECT --ticket PATH. Managed adapters sync on launch. "
+        "Use the returned adapter_ticket path without reading it. Check status and describe the game."
     ),
     "stop": _tool(
         "Disconnect the game and retire this server's broker and tickets. The game may exit on disconnect."
@@ -130,6 +132,7 @@ class ManagedPlayer:
             "RELAY_GID": str(os.getgid()),
             "RELAY_SESSION": str(root),
             "RELAY_CODE": str(code),
+            "RELAY_HOST_RELEASE": RELEASE,
         }
         # Pin the local endpoint and ignore ambient Compose files and project names.
         argv = [
@@ -167,6 +170,8 @@ class ManagedPlayer:
             "broker",
             str(root / "seat"),
             "--parent",
+            "--host-release",
+            RELEASE,
         ]
         return subprocess.Popen(
             argv,
@@ -241,7 +246,13 @@ class ManagedPlayer:
             self._root = None
 
     def _status(self):
-        status = {**self._owner, "backend": self.backend, "running": False, "attached": False}
+        status = {
+            **self._owner,
+            "framework": RELEASE,
+            "backend": self.backend,
+            "running": False,
+            "attached": False,
+        }
         if self._client is not None:
             assert self._root is not None
             try:
@@ -250,6 +261,10 @@ class ManagedPlayer:
             except RelayError as exc:
                 if exc.code != "no_game":
                     raise
+                if exc.details.get("framework") != RELEASE:
+                    raise RelayError(
+                        "host_stale", "Reload PlayRelay before starting another game."
+                    ) from None
             ticket = self._root / "seat" / "adapter.json"
             _private(self._root.lstat(), directory=True)
             _private(ticket.parent.lstat(), directory=True)

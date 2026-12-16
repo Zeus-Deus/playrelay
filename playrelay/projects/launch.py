@@ -75,7 +75,7 @@ def _editor(project, runtime, skip):
 
 
 def plan(project, config, options, ticket):
-    auto = config["mode"] == "auto"
+    auto = config["mode"] in ("auto", "adopted")
     if options.render and project.engine != "unreal" or options.window and project.engine == "bevy":
         raise RelayError("unsupported", "This engine has no binding for the requested display mode.")
     if options.no_build and project.engine != "unreal":

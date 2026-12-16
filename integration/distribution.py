@@ -26,6 +26,9 @@ def verify(dist):
         require(
             {
                 "integration/continuity.py",
+                "integration/upgrade.py",
+                "__main__.py",
+                "playrelay/projects/releases.json",
                 "integration/lookahead.py",
                 "docs/continuous-play.md",
                 "tests/test_director.py",
@@ -51,6 +54,7 @@ def verify(dist):
         files = set(package.namelist())
         expected = {f"playrelay/viewer/station.{ext}" for ext in ("html", "js", "css")}
         expected.add("playrelay/compose.yaml")
+        expected.add("playrelay/projects/releases.json")
         expected.update({"playrelay/director.py", "playrelay/sessions.py", "playrelay/scenarios.py"})
         prefixes = ("unreal/PlayRelay/Source/", "bevy/runner/src/", "bevy/src/", "godot/addons/playrelay/")
         sources = {"unreal/PlayRelay/PlayRelay.uplugin", "bevy/Cargo.toml", "bevy/runner/Cargo.toml"}

@@ -125,7 +125,19 @@ class Managed(unittest.TestCase):
         entry = servers["playrelay"]
         self.assertEqual(entry["type"], "stdio")
         self.assertEqual(entry["command"], "uv")
-        self.assertEqual(entry["args"][-3:], ["-m", "playrelay", "manage"])
+        version = manifest["version"]
+        self.assertIn(f'version = "{version}"', (root / "pyproject.toml").read_text())
+        adapter = json.loads((root / "adapters/unreal/PlayRelay/PlayRelay.uplugin").read_text())
+        self.assertEqual(adapter["VersionName"], version)
+        self.assertEqual(entry["args"][-5:], ["-m", "playrelay", "manage", "--expect-version", version])
+        self.assertEqual(ManagedPlayer().call("status").get("framework"), version)
+        stale = subprocess.run(
+            [sys.executable, "-B", "-m", "playrelay", "manage", "--expect-version", "0.0.0"],
+            capture_output=True,
+            timeout=5,
+        )
+        self.assertEqual(stale.returncode, 1)
+        self.assertEqual(json.loads(stale.stderr)["error"]["code"], "host_stale")
         pin = entry["args"][entry["args"].index("--with") + 1]
         self.assertTrue(pin.startswith("mcp=="))
         self.assertIn(f'mcp = ["{pin}"]', (root / "pyproject.toml").read_text())

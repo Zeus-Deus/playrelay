@@ -18,7 +18,7 @@ hermes plugins install https://github.com/Zeus-Deus/playrelay --yes-deps --enabl
 
 Check `hermes plugins list` for **playrelay · enabled**. Without dependency approval, a non-interactive install can leave the plugin disabled. Hermes manages its own copy. No separate checkout, skill, Docker service or special projects folder is required. The first launch downloads the MCP SDK. [Other MCP clients and Docker Compose →](docs/running.md#managed-mcp)
 
-Already installed from Git? Finish any active game first. In the intended profile, run `hermes plugins update playrelay` and restart the MCP client. An update does **not** rewrite your game or upgrade a copied broker. [Updating an existing project →](docs/projects.md#update-an-existing-project)
+**Updating?** Run `hermes plugins update playrelay` in the same profile. Reconnect MCP when idle and check `relay_status.framework`. On the next `run` through that installation, PlayRelay updates compatible managed adapters before building. It won't patch a running game or overwrite a custom fork. [Pins, rollback and existing projects →](docs/projects.md#update-an-existing-project)
 
 **Verify setup.** In a fresh session, find `relay_plan` and `relay_sessions`. Call `relay_status`. If idle, call `relay_start`, check for `running: true` and `attached: false`, then call `relay_stop` and confirm `running: false`. Don't stop an existing session. This tests the connection, not gameplay.
 

@@ -77,6 +77,7 @@ async def lifecycle(*flags):
         if not ticket.is_absolute() or not ticket.is_file() or (ticket.parent / "developer.json").exists():
             raise AssertionError("invalid or privileged session")
         if set(first) != {
+            "framework",
             "running",
             "backend",
             "attached",

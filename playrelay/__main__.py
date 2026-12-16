@@ -9,6 +9,7 @@ from contextlib import closing, nullcontext
 from pathlib import Path
 
 from playrelay.client import Client, RelayError
+from playrelay.version import RELEASE
 from protocol.operations import tools_for
 
 
@@ -55,6 +56,7 @@ def register_scenario(commands):
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="playrelay", description="Play and test a connected game.")
+    parser.add_argument("--version", action="version", version=RELEASE)
     commands = parser.add_subparsers(dest="command", required=True)
     register_scenario(commands)
     commands.add_parser("sessions", help="list local managed brokers without sharing tickets")
@@ -69,6 +71,24 @@ def main(argv=None) -> int:
     update = init.add_mutually_exclusive_group()
     update.add_argument("--undo", action="store_true", help="remove an unchanged installation")
     update.add_argument("--upgrade", action="store_true", help="refresh a pristine automatic adapter")
+    update.add_argument(
+        "--adopt",
+        action="store_true",
+        help="manage a recognized stock adapter without changing game bindings",
+    )
+    sync = commands.add_parser("sync", help="reconcile owned adapter files with this installation")
+    sync.add_argument("project", type=Path, nargs="?", default=Path.cwd())
+    sync.add_argument("--dry-run", action="store_true", help="preview without writing")
+    policy = sync.add_mutually_exclusive_group()
+    for action, help_text in [
+        ("pin", "freeze the current adapter"),
+        ("follow", "resume automatic updates"),
+        ("rollback", "restore and pin the previous local adapter"),
+        ("check", "fail if sync is required; no changes"),
+    ]:
+        policy.add_argument(
+            "--" + action, dest="action", action="store_const", const=action, default="sync", help=help_text
+        )
     run = commands.add_parser("run", help="build, launch and verify a trusted development project")
     run.add_argument("project", type=Path, nargs="?", default=Path.cwd())
     run.add_argument("--runtime", type=Path, help="Unreal installation root, Godot executable or Cargo")
@@ -94,7 +114,9 @@ def main(argv=None) -> int:
     broker.add_argument("session", type=Path, help="new directory for role tickets")
     broker.add_argument("--lab", action="store_true", help="issue a developer ticket for an isolated game")
     broker.add_argument("--parent", action="store_true", help=argparse.SUPPRESS)
+    broker.add_argument("--host-release", help=argparse.SUPPRESS)
     manage = commands.add_parser("manage", help="serve player MCP with an on-demand private broker")
+    manage.add_argument("--expect-version", help="require a matching installed plugin and host")
     manage.add_argument(
         "--compose", action="store_true", help="use local Linux Docker Compose for the broker"
     )
@@ -130,6 +152,11 @@ def main(argv=None) -> int:
             from playrelay.projects.run import run
 
             return run(args)
+        if args.command == "sync":
+            from playrelay.projects import synchronize
+
+            print(json.dumps(synchronize(args.project, action=args.action, dry_run=args.dry_run), indent=2))
+            return 0
         if args.command == "init":
             from playrelay.projects import initialize
 
@@ -140,15 +167,20 @@ def main(argv=None) -> int:
                 dry_run=args.dry_run,
                 undo=args.undo,
                 upgrade=args.upgrade,
+                adopt=args.adopt,
             )
             print(json.dumps(result, indent=2))
             return 0
         if args.command == "broker":
+            if args.parent and args.host_release != RELEASE:
+                raise RelayError("host_stale", "Restart the PlayRelay host before creating a broker.")
             asyncio.run(_run_broker(args.session, args.lab, args.parent))
             return 0
         if args.command == "manage":
             from playrelay.managed import ManagedPlayer
 
+            if args.expect_version is not None and args.expect_version != RELEASE:
+                raise RelayError("host_stale", "Reload the PlayRelay MCP connection after updating.")
             client = ManagedPlayer(compose=args.compose)
         else:
             client = Client(args.ticket)

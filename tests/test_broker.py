@@ -43,6 +43,10 @@ class BrokerTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(RelayError) as caught:
             await asyncio.to_thread(self.player.call, "observe")
         self.assertEqual(caught.exception.code, "no_game")
+        self.assertEqual(
+            caught.exception.details.get("framework"),
+            json.loads((Path(__file__).parents[1] / "plugin.json").read_bytes())["version"],
+        )
         reader, writer = await self.attach()
         call = asyncio.create_task(asyncio.to_thread(self.player.call, "observe"))
         request = decode(await asyncio.wait_for(reader.readline(), 2))

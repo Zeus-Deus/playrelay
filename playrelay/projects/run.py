@@ -13,15 +13,20 @@ from pathlib import Path
 
 from playrelay.client import Client, RelayError
 from playrelay.managed import ManagedPlayer
-from playrelay.projects import configuration, detect, exclusive
+from playrelay.projects import configuration
+from playrelay.projects.engines import detect
+from playrelay.projects.files import exclusive
 from playrelay.projects.launch import plan
+from playrelay.projects.updates import recover, transition
+from playrelay.version import RELEASE
 
 
 @contextmanager
-def _child(command, cwd, *, stdio=False, output=None, errors=None):
+def _child(command, cwd, *, stdio=False, output=None, errors=None, lease=None):
     with subprocess.Popen(
         command,
         cwd=cwd,
+        pass_fds=() if lease is None else (lease,),
         start_new_session=True,
         stdin=None if stdio else subprocess.DEVNULL,
         stdout=output,
@@ -71,6 +76,11 @@ def _borrow(ticket, stack):
     except RelayError as exc:
         if exc.code != "no_game":
             raise
+        if exc.details.get("framework") != RELEASE:
+            raise RelayError(
+                "host_stale",
+                "Use the CLI from the same PlayRelay release as the broker. Reload MCP after updating.",
+            ) from None
         return ticket, client
     raise RelayError("already_attached", "Use a fresh session or stop the existing game first.")
 
@@ -93,6 +103,7 @@ def _connected(client, game, timeout):
                     "game": description["game"],
                     "ticks": current - start,
                     "actions": description["actions"],
+                    "adapter_release": description.get("adapter_release"),
                 }
         except RelayError as exc:
             if exc.code != "no_game" or start is not None:
@@ -145,11 +156,12 @@ def _wait(game, client, ticket, stdio):
             raise RelayError("game_failed", "Game exited with an error.")
 
 
-def launch(options):
+def launch(options, ready):
     if not 1 <= options.startup <= 3600:
         raise RelayError("invalid_arguments", "--startup must be between 1 and 3600 seconds.")
     project = detect(options.project)
-    with exclusive(project), ExitStack() as stack:
+    with exclusive(project) as lease, ExitStack() as stack:
+        recover(project, dry_run=options.no_build)
         config = configuration(project)
         if options.ticket:
             ticket, client = _borrow(options.ticket, stack)
@@ -166,20 +178,37 @@ def launch(options):
             except FileExistsError:
                 raise RelayError("log_exists", "Choose a new private log file.") from None
             log = stack.enter_context(os.fdopen(file, "wb"))
-        if recipe.build:
-            with tempfile.TemporaryFile() as artifacts:
-                output = artifacts if recipe.cargo_target else log
-                with _child(recipe.build, project.root, output=output, errors=log) as build:
-                    if build.wait():
-                        raise RelayError("build_failed", "Development build failed. Retry with --log FILE.")
-                artifacts.seek(0)
-                recipe.built(artifacts)
-        game = stack.enter_context(_child(recipe.game, project.root, output=log, errors=log))
-        info = _connected(client, game, options.startup)
+        children = stack.enter_context(ExitStack())
+        with transition(project, config, no_build=options.no_build, on_failure=children.close) as report:
+            if recipe.build:
+                with tempfile.TemporaryFile() as artifacts:
+                    output = artifacts if recipe.cargo_target else log
+                    with _child(
+                        recipe.build, project.root, output=output, errors=log, lease=lease
+                    ) as build:
+                        if build.wait():
+                            raise RelayError(
+                                "build_failed", "Development build failed. Retry with --log FILE."
+                            )
+                    artifacts.seek(0)
+                    recipe.built(artifacts)
+            game = children.enter_context(
+                _child(recipe.game, project.root, output=log, errors=log, lease=lease)
+            )
+            info = _connected(client, game, options.startup)
+            expected = report["release"]
+            if expected and info["adapter_release"] != expected:
+                if expected not in ("0.1.0", "0.2.0") or info["adapter_release"] is not None:
+                    raise RelayError(
+                        "adapter_mismatch",
+                        "The game loaded a different adapter. Rebuild the development target.",
+                    )
+            info["sync"] = report
         if not options.mcp:
             if not options.check and not options.ticket:
                 info["player_ticket"] = str(ticket.with_name("player.json"))
             print(json.dumps(info), flush=True)
+        ready()
         if not options.check:
             _wait(game, client, ticket, options.mcp)
         if not options.ticket:
@@ -190,14 +219,23 @@ def launch(options):
 
 
 def run(options):
-    def interrupted(*_):
+    started = False
+    code = 130
+
+    def ready():
+        nonlocal started
+        started = True
+
+    def interrupted(signum, _):
+        nonlocal code
+        code = 128 + signum
         raise KeyboardInterrupt
 
     previous = signal.signal(signal.SIGTERM, interrupted)
     try:
-        launch(options)
+        launch(options, ready)
         return 0
     except KeyboardInterrupt:
-        return 0
+        return 0 if started else code
     finally:
         signal.signal(signal.SIGTERM, previous)

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from playrelay.director import Director
 from playrelay.media import Media
+from playrelay.version import RELEASE
 from playrelay.wire import REQUEST_LIMIT, RESPONSE_LIMIT, RelayError, decode, encode, result
 from protocol.operations import MAX_CURSOR, ROLES, VERSION, denial
 
@@ -244,7 +245,7 @@ class Broker:
                 if rejected:
                     raise RelayError(rejected)
                 if not self._game:
-                    raise RelayError("no_game")
+                    raise RelayError("no_game", details={"framework": RELEASE})
                 if op == "frame" and media:
                     await media.serve(writer)
                     return

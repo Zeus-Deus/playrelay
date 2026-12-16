@@ -118,6 +118,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Fetch the released 0.2.0 installer
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: b3d202c6dcc713fc4e535bba858489170efeb99d
+          path: previous
+          persist-credentials: false
       - run: |
           archive=Godot_v4.8-stable_linux.x86_64.zip
           curl -fsSL --retry 2 -o "$archive" "https://github.com/godotengine/godot/releases/download/4.8-stable/$archive"
@@ -132,6 +138,7 @@ jobs:
           cp -R tests/fixtures/godot "$project"
           python -B -m integration.projects "$project" --runtime "$RUNNER_TEMP/${archive%.zip}"
           python -B -m integration.projects "$project" --runtime "$RUNNER_TEMP/${archive%.zip}" --stdio
+          python -B -m integration.upgrade --previous previous --engine godot --runtime "$RUNNER_TEMP/${archive%.zip}"
           python -B -m integration.continuity "$RUNNER_TEMP/${archive%.zip}" --godot adapters/godot --objective Open
           playrelay init "$project" --undo
           diff tests/fixtures/godot/project.godot "$project/project.godot"

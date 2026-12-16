@@ -2,6 +2,18 @@
 
 These are local results on Linux x86-64, not hosted CI results. Run the [build steps](running.md) first. Use a new private `RUN` directory for each batch. Run the native keyboard check in a private desktop, not against another person's active window.
 
+## Managed project upgrades · 0.3
+
+With the MCP test dependencies installed, set `PREVIOUS` to a separate, reviewed checkout of `v0.2.0`. Each command creates a disposable game using **that release's installer**, not a fabricated old lock. Run from the current checkout:
+
+```sh
+python -B -m integration.upgrade --previous "$PREVIOUS" --engine godot --runtime "$GODOT"
+python -B -m integration.upgrade --previous "$PREVIOUS" --engine bevy --runtime "$(command -v cargo)"
+python -B -m integration.upgrade --previous "$PREVIOUS" --engine unreal --runtime "$UE_ROOT"
+```
+
+Require live MCP movement and interaction after the upgrade, a refused concurrent write, matching runtime release, no second rewrite, an unchanged descriptor, rollback, a pinned launch, follow and undo. Godot also exercises adoption. Add `--compose` to test the isolated managed broker. CI runs the real Godot transition and checks an earlier Unreal installation against the packaged sources. Unreal compilation and gameplay require a local engine.
+
 ## Continuous play and live viewing · 0.2
 
 The following checks ran on Linux with development builds. Timing samples describe particular runs, not performance guarantees. Use private project copies and the [integration environment](running.md).

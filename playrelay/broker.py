@@ -32,6 +32,7 @@ async def _adapter_line(reader: asyncio.StreamReader) -> bytes:
 class _Game:
     def __init__(self, writer: asyncio.StreamWriter):
         self.writer = writer
+        self.attachment = secrets.token_hex(16)
         self.serial = 0
         self.pending: dict[int, asyncio.Future] = {}
         self.cursor = 0
@@ -249,7 +250,14 @@ class Broker:
                 if op == "frame" and media:
                     await media.serve(writer)
                     return
-                payload = await self._game.director.call(role, op, args)
+                game = self._game
+                if op == "takeover" and "attachment" in args:
+                    if args["attachment"] != game.attachment:
+                        raise RelayError("stale_attachment")
+                    args = {}
+                payload = await game.director.call(role, op, args)
+                if op == "describe" and role in ("human", "spectator"):
+                    payload = {**payload, "attachment": game.attachment}
                 response = encode({"v": VERSION, "result": payload})
             except RelayError as exc:
                 response = encode({"v": VERSION, "error": exc.as_dict()})

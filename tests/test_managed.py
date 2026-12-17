@@ -129,7 +129,7 @@ class Managed(unittest.TestCase):
         self.assertIn(f'version = "{version}"', (root / "pyproject.toml").read_text())
         adapter = json.loads((root / "adapters/unreal/PlayRelay/PlayRelay.uplugin").read_text())
         self.assertEqual(adapter["VersionName"], version)
-        self.assertEqual(entry["args"][-5:], ["-m", "playrelay", "manage", "--expect-version", version])
+        self.assertEqual(entry["args"][-5:], ["-IB", ".", "manage", "--expect-version", version])
         self.assertEqual(ManagedPlayer().call("status").get("framework"), version)
         stale = subprocess.run(
             [sys.executable, "-B", "-m", "playrelay", "manage", "--expect-version", "0.0.0"],

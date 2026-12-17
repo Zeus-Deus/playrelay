@@ -10,7 +10,7 @@ Choose **one** registration per profile. The [Hermes plugin](../README.md#set-up
 
 **Other MCP clients:** install `python -m pip install '.[mcp]'` in a dedicated environment. Set the stdio command to the absolute path of its `playrelay` executable and the argument list to `["manage"]`. No ticket is needed at startup. This mode exposes player actions and lifecycle only. For a separately managed broker or another role, use [ticket mode](#connect-your-own-mcp-client-instead).
 
-**Docker Compose (optional):** use `["manage", "--compose"]` instead. For Hermes, use this **instead of** the plugin, with `REV` set to the reviewed full Git commit SHA. Review the tools when prompted.
+**Docker Compose (optional):** the plugin accepts `relay_start(backend="compose")` on an idle host. Do this only with explicit permission for local Docker. It won't replace a live broker. To enforce Compose-only mode, use `["manage", "--compose"]` instead. For a manual Hermes entry, use this **instead of** the plugin, with `REV` set to the reviewed full Git commit SHA. Review the tools when prompted.
 
 ```sh
 hermes mcp add playrelay --command uvx --args --from \
@@ -102,3 +102,17 @@ ssh -N -o ExitOnForwardFailure=yes -L "127.0.0.1:$LOCAL_PORT:127.0.0.1:$REMOTE_P
 ```
 
 Check the tunnel succeeded **before** opening the exact invitation on the browser machine. The advertised port changes the expected browser origin, never the bind address. Do not expose the broker, disable host checking or use a public reverse proxy. For input instead of viewing, use a separate human viewer and tunnel. The stream is JPEG over HTTP inside the tunnel, not WebRTC.
+
+## Missing tools
+
+1. In the intended profile, check `hermes plugins list` and search for `playrelay` alone. Look for `mcp__playrelay__relay_status`. Tool names are supplied by the host. A zero-result search in one conversation does not show that the game or broker failed.
+2. From the [installed CLI](projects.md#install-once), run `playrelay doctor --mcp --chat-version missing` or supply the actual `framework` value from `relay_status`. Use `python3 -IB "$plugin"` instead of `playrelay` for a Git install. The check starts a separate stdio process, initializes MCP, compares tool names and calls status without launching a game or broker. The plugin may download the pinned SDK via uv. `stdio: verified` and `chat: not_exposed` can both be true; a missing or stale chat returns nonzero. Without `--chat-version` the chat is unverified.
+3. Check for manual overrides, profile or tool-set restrictions. When the broker is idle, reconnect MCP and retry in a fresh chat. Do not restart a working game to troubleshoot tool search. The CLI or a separate stdio client works independently. Neither needs a copy of the broker in the game repository.
+
+## Keep the browser open
+
+Run `playrelay preview` in a private terminal. Open the **one-time** URL locally and keep the tab and process open. The output also names the adapter and player ticket paths. Never publish that output. For read-only viewing add `--spectator`.
+
+From another terminal launch `playrelay run GAME --ticket "$ADAPTER" --render` with that adapter path (Unreal; use `--window` for a rendered Godot game). For a supported Unreal binding add `--first-person` or `--audio` as needed. Run `playrelay call "$PLAYER" observe` or connect an MCP client with `playrelay mcp "$PLAYER"`. Do not start a second managed broker for the same game.
+
+Stop **the launcher** to rebuild. Run it again with the same ticket. The private page reconnects to the new attachment, not to another owner's game. Take control again explicitly. Ctrl+C in the preview terminal ends that session and revokes tickets. Refreshing or losing the browser grant is different from relaunching the game; use a new viewer grant rather than sharing credentials.

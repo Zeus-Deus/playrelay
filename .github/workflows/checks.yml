@@ -67,6 +67,7 @@ jobs:
           python -B examples/browser/build.py "$RUNNER_TEMP/garden.html"
           python -B examples/browser/test_browser.py "$RUNNER_TEMP/garden.html"
           python -B -m integration.viewer
+          python -B -m integration.station
 
   bevy:
     runs-on: ubuntu-latest
@@ -147,5 +148,9 @@ jobs:
           python -B -m integration.upgrade --previous previous --engine godot --runtime "$RUNNER_TEMP/${archive%.zip}"
           python -B -m integration.upgrade --previous managed --engine godot --runtime "$RUNNER_TEMP/${archive%.zip}"
           python -B -m integration.continuity "$RUNNER_TEMP/${archive%.zip}" --godot adapters/godot --objective Open
+          python -B -m integration.pursuit "$RUNNER_TEMP/${archive%.zip}"
+          python -B -m integration.diagnostics_live --binary "$RUNNER_TEMP/${archive%.zip}"
+          python -B -m integration.team --previous managed
+          (cd "$RUNNER_TEMP" && playrelay doctor --mcp)
           playrelay init "$project" --undo
           diff tests/fixtures/godot/project.godot "$project/project.godot"

@@ -68,6 +68,7 @@ def _editor(project, runtime, skip):
         "Development",
         f"-Project={project.file}",
         "-NoEngineChanges",
+        "-WaitMutex",
         "-NoHotReloadFromIDE",
         "-MaxParallelActions=4",
         "-NoUBA",
@@ -75,6 +76,10 @@ def _editor(project, runtime, skip):
 
 
 def plan(project, config, options, ticket):
+    audio = getattr(options, "audio", False)
+    first_person = getattr(options, "first_person", False)
+    if (audio or first_person) and project.engine != "unreal":
+        raise RelayError("unsupported", "--audio and --first-person require an Unreal binding.")
     auto = config["mode"] in ("auto", "adopted")
     if options.render and project.engine != "unreal" or options.window and project.engine == "bevy":
         raise RelayError("unsupported", "This engine has no binding for the requested display mode.")
@@ -98,10 +103,17 @@ def plan(project, config, options, ticket):
         ]
         if auto:
             command.append("-PlayRelayAuto")
+        if first_person:
+            command.append("-PlayRelayFirstPerson")
+        if audio:
+            command.append("-PlayRelayAudio")
+        if getattr(options, "diagnostics", None):
+            command.extend(["-stdout", "-FullStdOutLogOutput"])
         if options.window or options.render:
             command += ["-windowed", "-ResX=1280", "-ResY=720", "-PlayRelayVideo"]
         if not options.window:
-            command += ["-nosound", "-RenderOffscreen" if options.render else "-nullrhi"]
+            command.append("-RenderOffscreen" if options.render else "-nullrhi")
+            command.extend(["-NonRealtimeAudio", "-ExecCmds=t.MaxFPS 30"] if audio else ["-nosound"])
         return Launch(command, build)
     if project.engine == "godot":
         godot = _executable(

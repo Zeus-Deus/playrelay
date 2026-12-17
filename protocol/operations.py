@@ -105,6 +105,23 @@ _OPERATIONS = {
             timeout_ms=_integer(100, 60000),
         ),
     ),
+    "pursue": (
+        _PLAYER,
+        False,
+        "Reach one target by ID. Reconsider after each step; via permits approach to visible landmarks, "
+        "route_action authorizes routes offered by the game. Optional use is a targeted action at the destination only. "
+        "Returns a plan ID. Monitor progress or cancel. limit bounds decisions; timeout_ms bounds each step.",
+        _object(
+            "lease target limit",
+            lease=_NAME,
+            target=_NAME,
+            limit=_integer(1, 64),
+            via=_list(_NAME, 64, unique=True),
+            route_action=_NAME,
+            use=_NAME,
+            timeout_ms=_integer(100, 600000),
+        ),
+    ),
     "progress": (
         _PLAYER,
         True,
@@ -118,7 +135,12 @@ _OPERATIONS = {
         "Release the agent's pending action and inputs.",
         _object("lease", lease=_NAME),
     ),
-    "takeover": (_HANDS, False, "Stop the agent and issue a new human lease.", _object("")),
+    "takeover": (
+        _HANDS,
+        False,
+        "Stop the agent and issue a new human lease.",
+        _object("", attachment=_NAME),
+    ),
     "release": (
         _HANDS,
         False,
@@ -129,7 +151,20 @@ _OPERATIONS = {
         _HANDS,
         False,
         "Replace held controls; refresh while held. Empty keys releases them.",
-        _object("lease keys", lease=_NAME, keys=_KEYS),
+        _object(
+            "lease keys",
+            lease=_NAME,
+            keys=_KEYS,
+            dx=_integer(-2048, 2048),
+            dy=_integer(-2048, 2048),
+            aux=_integer(0, 65535),
+        ),
+    ),
+    "audio": (
+        ("spectator", "human"),
+        True,
+        "Read stereo PCM16 game audio after a sample cursor; start at zero.",
+        _object("after", after=_CURSOR),
     ),
     "frame": (("spectator", "human"), True, "Read the latest native render as a base64 JPEG.", _object("")),
     "inspect": (
@@ -240,6 +275,10 @@ def _matches(schema: dict, value: object) -> bool:
             and (not schema["uniqueItems"] or len(set(value)) == len(value))
         )
     return False
+
+
+def valid_name(value):
+    return _matches(_NAME, value)
 
 
 def denial(role: str, op: str, args: object) -> str | None:

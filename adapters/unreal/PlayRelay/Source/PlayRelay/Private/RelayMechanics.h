@@ -4,6 +4,8 @@
 
 namespace PlayRelay
 {
+bool IsRelayId(const FString& Id);
+
 class FMechanics
 {
 public:

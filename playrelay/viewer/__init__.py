@@ -9,8 +9,10 @@ import time
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Event, Lock, Thread
+from threading import Event, Lock, RLock, Thread
 from typing import TYPE_CHECKING
+
+from protocol.operations import MAX_CURSOR
 
 if TYPE_CHECKING:
     from playrelay.client import Client
@@ -22,6 +24,7 @@ _ASSETS = {
     "/station.css": ("station.css", "text/css"),
 }
 _KEYS = {"up", "down", "left", "right", "interact", "menu", "restart"}
+_AXES = {"dx": (-2048, 2048), "dy": (-2048, 2048), "aux": (0, 65535)}
 _FIELDS = {"/takeover": {"seq"}, "/release": {"seq", "grant"}, "/input": {"seq", "grant", "keys"}}
 
 
@@ -41,12 +44,12 @@ def serve(
     forwarded_port: int | None = None,
     ready: Callable[[str], None] = print,
 ) -> None:
-    with _Server(client, port, forwarded_port=forwarded_port) as server:
+    with _Server(client, port, forwarded_port=forwarded_port, discover=True) as server:
         server.run(ready)
 
 
 class _Server(ThreadingHTTPServer):
-    def __init__(self, client, port, *, forwarded_port=None):
+    def __init__(self, client, port, *, forwarded_port=None, discover=False):
         if client.role not in ("human", "spectator"):
             raise ValueError("Viewer requires a human or spectator ticket")
         if forwarded_port is not None and (
@@ -55,10 +58,15 @@ class _Server(ThreadingHTTPServer):
             raise ValueError("Invalid forwarded port")
         super().__init__(("127.0.0.1", port), _Handler)
         self.client = client
+        self.discover = discover
+        self.epoch = 0
+        self.attachment = None
+        self.features = None
         origin_port = forwarded_port or self.server_port
         self.host = "127.0.0.1" if origin_port == 80 else f"127.0.0.1:{origin_port}"
         self.origin = f"http://{self.host}"
-        self.lock = Lock()
+        self.lock = RLock()
+        self.audio_lock = Lock()
         self.invite = secrets.token_urlsafe(32)
         self.expires = time.monotonic() + 120
         self.session = None
@@ -95,19 +103,74 @@ class _Server(ThreadingHTTPServer):
         if lease is not None:
             try:
                 self.client.call("release", lease=lease)
-            except Exception:
+            except Exception as error:
+                self.failure(error)
                 # The engine also expires held keys when the link is down.
                 return False
         return True
+
+    def failure(self, error):
+        code = getattr(error, "code", None)
+        if code in ("no_game", "disconnected", "unauthorized", "unavailable"):
+            with self.lock:
+                # Never send even a release to a replacement game or broker.
+                self.lease = self.grant = None
+                self.reset()
+                if code in ("unauthorized", "unavailable"):
+                    self.session = None
+                    return 403
+        return 503
+
+    def reset(self):
+        # A browser session belongs to this broker, a grant to one game.
+        with self.lock:
+            self.epoch += 1
+            self.features = None
+            self.drop()
+
+    def describe(self):
+        epoch = self.epoch
+        allowed = {"frame", "audio"}
+        if self.client.role == "human":
+            allowed.update(("takeover", "first_person"))
+        try:
+            description = self.client.call("describe")
+            attachment = description.get("attachment")
+            capabilities = description["capabilities"]
+            if not isinstance(capabilities, list) or not all(isinstance(c, str) for c in capabilities):
+                raise ValueError
+            features = allowed.intersection(capabilities)
+        except Exception as error:
+            status = self.failure(error)
+            if self.features is not None:
+                self.reset()
+            return status, None
+        with self.lock:
+            if epoch != self.epoch:
+                return 409, None
+            if self.features is not None and (features != self.features or self.attachment != attachment):
+                self.epoch += 1
+                if self.attachment != attachment:
+                    self.lease = self.grant = None
+                else:
+                    self.drop()
+            self.attachment = attachment
+            self.features = features
+            return 200, {"capabilities": sorted(features), "epoch": self.epoch}
 
     def control(self, path, data):
         if self.client.role != "human" or path not in _FIELDS:
             return 403, None
         seq = data.get("seq")
         keys = data.get("keys", [])
+        optional = {"/input": _AXES.keys(), "/takeover": {"epoch"}}.get(path, set())
+        axes = {k: data[k] for k in _AXES if k in data}
         if (
-            data.keys() != _FIELDS[path]
+            data.keys() - optional != _FIELDS[path]
             or type(seq) is not int
+            or not 1 <= seq <= MAX_CURSOR
+            or any(type(v) is not int or not _AXES[k][0] <= v <= _AXES[k][1] for k, v in axes.items())
+            or ("epoch" in data and type(data["epoch"]) is not int)
             or not isinstance(keys, list)
             or not all(isinstance(k, str) and k in _KEYS for k in keys)
             or len(set(keys)) != len(keys)
@@ -124,20 +187,46 @@ class _Server(ThreadingHTTPServer):
                 or (path != "/takeover" and not self.grant)
             ):
                 return 409, None
+            if path == "/takeover" and (self.discover or self.features is not None or "epoch" in data):
+                if data.get("epoch") != self.epoch or "takeover" not in (self.features or ()):
+                    return 409, None
+            if axes and "first_person" not in (self.features or ()):
+                return 409, None
             self.seq = seq
             if path == "/release":
                 return (200 if self.drop() else 503), None
             try:
                 if path == "/takeover":
-                    self.lease = self.client.call("takeover")["lease"]
+                    guard = {"attachment": self.attachment} if self.attachment else {}
+                    self.lease = self.client.call("takeover", **guard)["lease"]
                     self.grant = secrets.token_urlsafe(32)
                 else:
-                    self.client.call("input", lease=self.lease, keys=keys)
-            except Exception:
+                    self.client.call("input", lease=self.lease, keys=keys, **axes)
+            except Exception as error:
+                status = self.failure(error)
                 self.drop()
-                return 503, None
+                return status, None
             self.deadline = time.monotonic() + 4
             return 200, {"grant": self.grant} if path == "/takeover" else None
+
+
+def _pcm_packet(packet, after):
+    number, rate, channels, pcm = (packet[k] for k in ("number", "rate", "channels", "pcm"))
+    if (
+        type(number) is not int
+        or not after < number <= MAX_CURSOR
+        or type(rate) is not int
+        or not 8000 <= rate <= 96000
+        or type(channels) is not int
+        or channels != 2
+        or not isinstance(pcm, str)
+        or not 0 < len(pcm) <= 64_000  # 12,000 stereo s16 frames in base64
+    ):
+        raise ValueError
+    raw = base64.b64decode(pcm, validate=True)
+    if not raw or len(raw) % 4:
+        raise ValueError
+    return number, rate, raw
 
 
 def _unique_fields(pairs):
@@ -174,9 +263,14 @@ class _Handler(BaseHTTPRequestHandler):
     def do_OPTIONS(self):
         self.reply(405)
 
-    def reply(self, status, data=None, *, number=None, mime=None):
+    def reply(self, status, data=None, *, number=None, mime=None, rate=None):
         self.send_response(status)
-        if mime:
+        if rate is not None:
+            body = data
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("X-Audio-Rate", str(rate))
+            self.send_header("X-Audio-Number", str(number))
+        elif mime:
             body = data
             self.send_header("Content-Type", mime)
         elif number is not None:
@@ -249,14 +343,23 @@ class _Handler(BaseHTTPRequestHandler):
                     return self.reply(403)
                 server.invite = ""
                 server.session = secrets.token_urlsafe(32)
-            return self.reply(200, {"role": server.client.role, "session": server.session})
+            return self.reply(
+                200, {"role": server.client.role, "session": server.session, "discover": server.discover}
+            )
         if not self.matches(server.session):
             return self.reply(403)
+        if self.path == "/features":
+            if data:
+                return self.reply(400)
+            return self.reply(*server.describe())
+        if self.path == "/audio":
+            return self.audio(data)
         if self.path == "/frame":
             return self.frame(data)
         if self.path == "/observe":
             if data:
                 return self.reply(400)
+            epoch = server.epoch
             try:
                 state = public_state(server.client.call("observe"))
                 public = {
@@ -264,19 +367,58 @@ class _Handler(BaseHTTPRequestHandler):
                     "objective": state["objective"],
                     "menu": state["ui"]["menu"],
                 }
-            except Exception:
-                return self.reply(503)
+            except Exception as error:
+                return self.reply(server.failure(error))
+            if epoch != server.epoch:
+                return self.reply(409)
             return self.reply(200, public)
         self.reply(*server.control(self.path, data))
 
-    def frame(self, data):
-        after = data.get("after", -1)
-        if data.keys() - {"after"} or type(after) is not int:
+    def audio(self, data):
+        server = self.server
+        after, epoch = data.get("after"), data.get("epoch")
+        if (
+            data.keys() != {"after", "epoch"}
+            or type(after) is not int
+            or not 0 <= after <= MAX_CURSOR
+            or type(epoch) is not int
+        ):
             return self.reply(400)
+        if epoch != server.epoch or "audio" not in (server.features or ()):
+            return self.reply(409)
+        if not server.audio_lock.acquire(blocking=False):
+            return self.reply(429)
+        try:
+            try:
+                packet = server.client.call("audio", after=after)
+                number, rate, raw = _pcm_packet(packet, after)
+            finally:
+                # A reader may submit the next cursor as soon as the reply arrives.
+                server.audio_lock.release()
+        except Exception as error:
+            code = getattr(error, "code", None)
+            status = {"not_ready": 202, "unsupported": 501, "busy": 429}.get(code)
+            return self.reply(status or server.failure(error))
+        if epoch != server.epoch:
+            return self.reply(409)
+        return self.reply(200, raw, number=number, rate=rate)
+
+    def frame(self, data):
+        epoch = self.server.epoch
+        after = data.get("after", -1)
+        if (
+            data.keys() - {"after", "epoch"}
+            or type(after) is not int
+            or not -1 <= after <= MAX_CURSOR
+            or type(data.get("epoch", epoch)) is not int
+        ):
+            return self.reply(400)
+        if data.get("epoch", epoch) != epoch:
+            return self.reply(409)
         try:
             frame = self.server.client.call("frame")
             number = frame["number"]
-            if type(number) is not int or number < 0:
+            if type(number) is not int or not 0 <= number <= MAX_CURSOR:
                 raise ValueError
             if number > after:
                 image = base64.b64decode(frame["jpeg"], validate=True)
@@ -284,7 +426,16 @@ class _Handler(BaseHTTPRequestHandler):
                     raise ValueError
         except Exception as error:
             status = {"not_ready": 202, "unsupported": 501}.get(getattr(error, "code", None))
-            return self.reply(status or 503)
-        if number <= after:
+            if not status:
+                status = self.server.failure(error)
+            if self.server.grant:
+                self.server.reset()
+            return self.reply(status)
+        if epoch != self.server.epoch:
+            return self.reply(409)
+        if number < after:
+            self.server.reset()
+            return self.reply(409)
+        if number == after:
             return self.reply(204)
         self.reply(200, image, number=number)

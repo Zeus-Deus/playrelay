@@ -1,7 +1,9 @@
 #include "PlayRelayPawn.h"
 
 #include "Dom/JsonValue.h"
+#include "GameFramework/Character.h"
 #include "GameFramework/Pawn.h"
+#include "RelayMechanics.h"
 #include "RelayRoute.h"
 
 namespace PlayRelay
@@ -41,6 +43,15 @@ static FObject Position(const FVector& Point)
     return Out;
 }
 
+TSet<FString> FPawnWorld::VisibleIds() const
+{
+    TSet<FString> InView;
+    for (const FPawnTarget& Target : Targets)
+        if (Visible(Target))
+            InView.Add(Target.Id);
+    return InView;
+}
+
 FObject FPawnWorld::Observe() const
 {
     auto Data = MakeShared<FJsonObject>();
@@ -48,17 +59,31 @@ FObject FPawnWorld::Observe() const
     UI->SetBoolField(TEXT("menu"), Blocked());
     Data->SetObjectField(TEXT("ui"), UI);
     Data->SetStringField(TEXT("objective"), Objective ? Objective() : FString());
-    Data->SetStringField(TEXT("goal"), Goal);
+    Data->SetStringField(TEXT("goal"), !Offer.IsEmpty() ? Offer : !Walk.IsEmpty() ? Walk :
+                         !Stance.IsEmpty() ? Stance : Goal);
     TArray<TSharedPtr<FJsonValue>> Entities;
     if (Pawn.IsValid())
     {
         const FVector Origin = Pawn->GetActorLocation();
-        Data->SetObjectField(TEXT("self"), Position(Origin));
+        auto Self = Position(Origin);
+        Data->SetObjectField(TEXT("self"), Self);
         Refresh();
-        TSet<FString> InView;
-        for (const FPawnTarget& Target : Targets)
-            if (Visible(Target))
-                InView.Add(Target.Id);
+        const auto InView = VisibleIds();
+        if (bFirstPerson)
+            DescribeView(Data, Self);
+        if (Offers)
+        {
+            TArray<TSharedPtr<FJsonValue>> Routes;
+            for (const FPawnOffer& RouteOffer : CurrentOffers(InView))
+            {
+                auto Entry = MakeShared<FJsonObject>();
+                Entry->SetStringField(TEXT("id"), RouteOffer.Id);
+                Entry->SetStringField(TEXT("label"), RouteOffer.Label);
+                Entry->SetStringField(TEXT("destination"), RouteOffer.Destination);
+                Routes.Add(MakeShared<FJsonValueObject>(Entry));
+            }
+            Data->SetArrayField(TEXT("routes"), MoveTemp(Routes));
+        }
         for (const FPawnTarget& Target : Targets)
         {
             if (!InView.Contains(Target.Id))
@@ -67,7 +92,9 @@ FObject FPawnWorld::Observe() const
             auto Entity = Position(Location);
             Entity->SetStringField(TEXT("id"), Target.Id);
             Entity->SetStringField(TEXT("label"), Target.Label);
-            if (Discover)
+            if (bFirstPerson)
+                DescribeDirection(Entity, Location);
+            if (Discover || bFirstPerson)
             {
                 if (!Target.Kind.IsEmpty())
                     Entity->SetStringField(TEXT("kind"), Target.Kind);
@@ -117,7 +144,7 @@ FMechanic FPawnWorld::Movement()
 
 FEvent FPawnWorld::Act(const FString& Name, const FString& Id)
 {
-    if (Blocked())
+    if (!CanAct())
         return FEvent::Refuse(TEXT("input_blocked"), {}, TEXT("ui"));
     Refresh();
     for (const FPawnTarget& Target : Targets)
@@ -126,7 +153,7 @@ FEvent FPawnWorld::Act(const FString& Name, const FString& Id)
             continue;
         if (Name == TEXT("approach"))
         {
-            Cancel();
+            StopMotion();
             Goal = Id;
             GoalActor = Target.Actor;
             RefreshIn = 12;
@@ -139,7 +166,63 @@ FEvent FPawnWorld::Act(const FString& Name, const FString& Id)
     return FEvent::Refuse(TEXT("unknown_target"));
 }
 
+TArray<FPawnOffer> FPawnWorld::CurrentOffers(const TSet<FString>& InView) const
+{
+    TArray<FPawnOffer> Result;
+    if (!Offers || Blocked())
+        return Result;
+    const auto Candidates = Offers(InView);
+    TMap<FString, int32> Counts;
+    for (const auto& Item : Candidates)
+        ++Counts.FindOrAdd(Item.Id);
+    for (const auto& Item : Candidates)
+        if (Counts[Item.Id] == 1 && !Item.Label.IsEmpty() && IsRelayId(Item.Id) &&
+            InView.Contains(Item.Destination))
+            Result.Add(Item);
+    return Result;
+}
+
+FEvent FPawnWorld::Follow(const FString& OfferId, const FString& Completion)
+{
+    if (!CanAct() || Completion.IsEmpty())
+        return FEvent::Refuse(TEXT("input_blocked"));
+    Refresh();
+    for (const auto& Item : CurrentOffers(VisibleIds()))
+    {
+        if (Item.Id != OfferId)
+            continue;
+        FEvent Result = Act(TEXT("approach"), Item.Destination);
+        if (Result.Kind == TEXT("started"))
+        {
+            Offer = OfferId;
+            Arrival = Completion;
+            Result.Target = OfferId;
+        }
+        return Result;
+    }
+    return FEvent::Refuse(TEXT("unknown_target"));
+}
+
 void FPawnWorld::Cancel()
+{
+    StopMotion();
+    if (Pawn.IsValid())
+    {
+        if (auto* Character = Cast<ACharacter>(Pawn.Get()))
+        {
+            if (bLowered)
+                Character->UnCrouch();
+            if (LastAux & EAux::Jump)
+                Character->StopJumping();
+        }
+        if (Auxiliary && LastAux)
+            Auxiliary(*Pawn.Get(), 0, LastAux);
+    }
+    bLowered = false;
+    LastAux = 0;
+}
+
+void FPawnWorld::StopMotion()
 {
     if (Pawn.IsValid() && (!Goal.IsEmpty() || Previous != 0))
     {
@@ -147,6 +230,10 @@ void FPawnWorld::Cancel()
         if (Brake)
             Brake(*Pawn.Get());
     }
+    Walk.Reset();
+    Stance.Reset();
+    Offer.Reset();
+    Arrival.Reset();
     Goal.Reset();
     GoalActor.Reset();
     Route->Reset();
@@ -172,39 +259,76 @@ void FPawnWorld::ContinueInput()
 
 FEvent FPawnWorld::Step(uint8 Buttons)
 {
+    if (Offer.IsEmpty())
+        return Move(Buttons);
+    const FString Id = Offer;
+    const FString Completion = Arrival;
+    if (CanAct() && !CurrentOffers(VisibleIds()).ContainsByPredicate([&](const FPawnOffer& Item)
+        { return Item.Id == Id && Item.Destination == Goal; }))
+    {
+        Cancel();
+        return FEvent::Refuse(TEXT("target_lost"), Id, TEXT("pawn"));
+    }
+    FEvent Result = Move(Buttons);
+    if (!Result.Kind.IsEmpty())
+    {
+        if (Result.Kind == TEXT("arrived"))
+            Result.Kind = Completion;
+        Result.Target = Id;
+    }
+    return Result;
+}
+
+FEvent FPawnWorld::Move(uint8 Buttons)
+{
     if (!Pawn.IsValid() || Blocked())
     {
-        const FString Id = Goal;
+        const FString Id = !Walk.IsEmpty() ? Walk : !Stance.IsEmpty() ? Stance : Goal;
         Cancel();
         return Id.IsEmpty() ? FEvent{} : FEvent::Refuse(TEXT("interrupted"), Id, TEXT("pawn"));
     }
     const FVector Origin = Pawn->GetActorLocation();
+    if (!Stance.IsEmpty())
+    {
+        const auto* Character = Cast<ACharacter>(Pawn.Get());
+        if (Character && Character->bIsCrouched == bLowered)
+        {
+            const FString Choice = Stance;
+            Stance.Reset();
+            return {TEXT("stance_changed"), Choice, {}, TEXT("pawn")};
+        }
+        if (--Remaining <= 0)
+        {
+            const FString Choice = Stance;
+            Cancel();
+            return FEvent::Refuse(TEXT("blocked"), Choice);
+        }
+        return {};
+    }
+    if (!Walk.IsEmpty())
+    {
+        if (Remaining-- <= 0)
+        {
+            const FString Choice = Walk;
+            const bool bMoved = FVector::DotProduct(Origin - WalkOrigin, Steering) > 1;
+            StopMotion();
+            return bMoved ? FEvent{TEXT("walked"), Choice, {}, TEXT("pawn")}
+                          : FEvent::Refuse(TEXT("no_progress"), Choice);
+        }
+        Buttons = Walk == TEXT("forward") ? Up : Walk == TEXT("back") ? Down : Walk == TEXT("left") ? Left : Right;
+    }
     const bool bUse = (Buttons & EButton::Interact) && !(Previous & EButton::Interact);
     Previous = Buttons;
     if (Goal.IsEmpty())
     {
         const FVector Axis(!!(Buttons & Up) - !!(Buttons & Down), !!(Buttons & Right) - !!(Buttons & Left), 0);
         Steering = Axis.GetSafeNormal();
+        if (bFirstPerson)
+            Steering = FRotator(0, Pawn->GetControlRotation().Yaw, 0).RotateVector(Steering);
         if (!Steering.IsZero())
             Pawn->AddMovementInput(Steering);
         if (bUse)
-        {
-            Refresh();
-            const FPawnTarget* Best = nullptr;
-            double Distance = TNumericLimits<double>::Max();
-            for (const FPawnTarget& Target : Targets)
-            {
-                if (!Visible(Target))
-                    continue;
-                const double D = FVector::Distance(Origin, Target.Actor->GetActorLocation());
-                if (D <= Target.Reach && D < Distance)
-                {
-                    Distance = D;
-                    Best = &Target;
-                }
-            }
-            return Best ? Act(TEXT("interact"), FString(Best->Id)) : FEvent::Refuse(TEXT("out_of_range"));
-        }
+            return Use();
         return {};
     }
     const FString Id = Goal;
@@ -222,7 +346,7 @@ FEvent FPawnWorld::Step(uint8 Buttons)
     const FVector Destination = Target->Actor->GetActorLocation();
     if (FVector::Distance(Origin, Destination) <= Target->Reach)
     {
-        Cancel();
+        StopMotion();
         return {TEXT("arrived"), Id, {}, TEXT("pawn")};
     }
     FVector Point = NextWaypoint ? NextWaypoint(*Pawn.Get(), *Target->Actor.Get()) : Destination;

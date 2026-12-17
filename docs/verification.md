@@ -2,6 +2,14 @@
 
 These are local results on Linux x86-64, not hosted CI results. Run the [build steps](running.md) first. Use a new private `RUN` directory for each batch. Run the native keyboard check in a private desktop, not against another person's active window.
 
+## Project extensions and live control · 0.4
+
+- `python3 -B -m integration.team --previous "$PRIOR" --runtime "$UE"` ran against a separate checkout of 0.3.1. A local Git clone upgraded its stock adapter, built and attached Signal Garden on Unreal 5.9.0, then rolled back. Game code and contracts were unchanged. The clone test uses local Git, not a remote push.
+- The [Latch test](../tests/fixtures/unreal/extension.py) ran with `--auto` and `--plan` on 5.9.0. The game-owned binding exposed an aisle after a signal, revoked it, and completed a `follow` action with `at_gate`. The checks include motion, look, crouch, expiry, handoff and a door callback. This is headless engine input, not a physical keyboard test.
+- `python -B -m integration.pursuit "$GODOT"` and its `--compose` variant ran with Godot 4.8. Each interrupted a pursuit through the human seat and reached the gate after a fresh decision. The SDK selected the objective; the director chose intermediate routes. `python3 -B -m integration.diagnostics_live --binary "$GODOT"` checked input expiry and a deliberately emitted warning.
+- `python -B -m integration.station` tests pointer lock, touch and audio against a disposable adapter. Separately, a private Unreal 5.9.0 development fixture played two test tones through the game mixer. One headless Chromium tab saw two offscreen Signal Garden launches, received nonzero Web Audio after a gesture each time, took control, moved the player and handed back. Both processes exited normally. This does not measure speaker output, lip sync, high-latency networks or universal controller support.
+- For release upgrades use the commands below with `PREVIOUS` pointing to 0.3.1. Real Godot, Bevy and Unreal launches exercised update, repeat launch, rollback, pin, follow and undo. These results do not transfer the earlier timed soak to this version.
+
 ## Managed project upgrades · 0.3
 
 With the MCP test dependencies installed, set `PREVIOUS` to a separate, reviewed checkout of `v0.2.0` (legacy) or `v0.3.0` (managed). Each command creates a disposable game using **that release's installer**, not a fabricated old lock. Run from the current checkout:

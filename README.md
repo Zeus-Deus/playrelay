@@ -20,7 +20,7 @@ Check `hermes plugins list` for **playrelay · enabled**. Without dependency app
 
 **Updating?** Run `hermes plugins update playrelay` in the same profile. Reconnect MCP when idle and check `relay_status.framework`. On the next `run` through that installation, PlayRelay updates compatible managed adapters before building. It won't patch a running game or overwrite a custom fork. [Pins, rollback and existing projects →](docs/projects.md#update-an-existing-project)
 
-**Verify setup.** In a fresh session, find `relay_plan` and `relay_sessions`. Call `relay_status`. If idle, call `relay_start`, check for `running: true` and `attached: false`, then call `relay_stop` and confirm `running: false`. Don't stop an existing session. This tests the connection, not gameplay.
+**Verify setup.** In a fresh session, find `relay_pursue` and `relay_sessions`. Call `relay_status`. If idle, call `relay_start`, check for `running: true` and `attached: false`, then call `relay_stop` and confirm `running: false`. Don't stop an existing session. [If a chat can't see the tools](docs/running.md#missing-tools), `playrelay doctor --mcp` checks a separate host without touching the live one.
 
 ## Connect a game
 
@@ -40,9 +40,11 @@ To play through Hermes, call `relay_start`, then run `playrelay run ./MyGame --t
 
 > Explore what you can reach. Queue a short route and plan the next leg while moving. Check what changed after each interaction. Stop if I take over, and report any place you got stuck.
 
-`relay_discover` shows what the player can see. `relay_explore` visits nearby targets. `relay_plan` queues actions; `relay_progress` tells you when to add more. `relay_cancel` interrupts the route and `relay_stop` disconnects. [How to keep moving →](docs/continuous-play.md)
+`relay_discover` shows what the player can see. `relay_pursue` takes a goal and chooses the next leg from fresh observations. `relay_explore` visits nearby targets. `relay_plan` queues actions; `relay_progress` tells you when to add more. `relay_cancel` interrupts the route and `relay_stop` disconnects. [How to keep moving →](docs/continuous-play.md)
 
-Use [sessions](docs/sessions.md) to find a game to watch, or [save a repeatable test](docs/scenarios.md) instead of asking the model to repeat a route.
+Use [sessions](docs/sessions.md) to find a game to watch, [keep a browser station open](docs/running.md#keep-the-browser-open) across builds, or [save a repeatable test](docs/scenarios.md).
+
+**Adding a mechanic?** Put its implementation, [extension manifest](docs/extensions.md) and tests in the **game repository**. Use `init --extension` for a game-owned binding with managed framework files. Don't patch the broker or copy the player SDK. PlayRelay verifies the declared actions against the running game. Your team reviews and shares the changes with normal Git commits; PlayRelay never pushes them.
 
 PlayRelay can install the bridge, but **the game decides which targets and actions a player can use**. See [Unreal](docs/unreal-binding.md), [Godot](docs/godot-binding.md) and [Bevy](docs/bevy-binding.md) for the binding contracts. Existing integrations can use `init --custom`.
 
@@ -63,7 +65,9 @@ Tested on Linux with Unreal 5.9.0, Godot 4.8 and Bevy 0.20.1. The managed player
 | Explain a refusal | [Diagnostics](integration/diagnostics.py) | Compare player feedback with the inspector's event route and rolling timing samples. |
 | Reproduce and correct an interaction | [Simulation lab](integration/lab.py) · [Fresh-process check](integration/regression.py) | Signal Garden only: compare a recorded failure with a rule change, then verify the result in play. |
 | Scale a test | [Parallel workers](integration/parallel.py) · [MCP campaign](integration/campaign.py) | Separate Unreal processes and tickets. Speed changes affect fixed game steps, not all of Unreal. |
-| Watch from another browser | [Station](playrelay/viewer/) · [SSH test](integration/tunnel.py) | Local JPEG stream and authenticated loopback forwarding test. No public service, audio or WAN performance claim. |
+| Watch from another browser | [Station](docs/station.md) · [SSH test](integration/tunnel.py) | Local JPEG stream, opt-in Unreal audio and authenticated loopback forwarding. No public service or WAN performance claim. |
+| Route to an unseen goal | [Pilotage](integration/pursuit.py) | Observed routes, three lights and a gate. Bounded decisions, not a general pathfinder. |
+| Record a playtest | [Diagnostics](docs/diagnostics.md) | Private inspector samples and classified log warnings. Not a player tool. |
 | Ship without the bridge | [Retail test](integration/retail.py) · [Depot staging](integration/depot.py) | Linux Shipping build and offline SteamPipe preview preparation, not a Steam release. |
 
 See [verification and open gates](docs/verification.md) for what actually ran. A scripted player with a controlled regression is not autonomous game repair.

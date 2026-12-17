@@ -2,6 +2,7 @@
 
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/FloatingPawnMovement.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
@@ -13,6 +14,54 @@
 
 namespace PlayRelay
 {
+FOnPawnBinding& OnPawnBinding()
+{
+    static FOnPawnBinding Hooks;
+    return Hooks;
+}
+
+void FPawnWorld::ConfigureDefaults()
+{
+    InputBlocked = [this]()
+    {
+        APawn* Current = Pawn.Get();
+        auto* PC = Current ? Cast<APlayerController>(Current->GetController()) : nullptr;
+        return !IsValid(PC) || !PC->IsLocalController() || PC->GetPawn() != Current ||
+               !PC->InputEnabled() || !Current->InputEnabled() || Current->IsMoveInputIgnored() ||
+               !Current->GetWorld() || Current->GetWorld()->IsPaused() || PC->bCinematicMode;
+    };
+    Brake = [this](APawn& Actor)
+    {
+        if (auto* Floating = Cast<UFloatingPawnMovement>(Actor.GetMovementComponent()))
+            Floating->StopMovementImmediately();
+        if (bFirstPerson)
+            if (auto* Walking = Cast<UCharacterMovementComponent>(Actor.GetMovementComponent());
+                Walking && Walking->IsMovingOnGround())
+                Walking->StopMovementImmediately();
+    };
+    Discover = DiscoverTargets;
+    bUseNavigation = true;
+}
+
+bool FPawnWorld::HasNativeInput() const
+{
+    auto* PC = Pawn.IsValid() ? Cast<APlayerController>(Pawn->GetController()) : nullptr;
+    if (!IsValid(PC))
+        return false;
+    return PC->IsInputKeyDown(EKeys::W) || PC->IsInputKeyDown(EKeys::A) ||
+        PC->IsInputKeyDown(EKeys::S) || PC->IsInputKeyDown(EKeys::D) || PC->IsInputKeyDown(EKeys::E) ||
+        PC->IsInputKeyDown(EKeys::LeftMouseButton) || PC->IsInputKeyDown(EKeys::F7) ||
+        FMath::Abs(PC->GetInputAnalogKeyState(EKeys::Gamepad_LeftX)) > 0.2f ||
+        FMath::Abs(PC->GetInputAnalogKeyState(EKeys::Gamepad_LeftY)) > 0.2f ||
+        (bFirstPerson && (PC->IsInputKeyDown(EKeys::LeftControl) || PC->IsInputKeyDown(EKeys::C) ||
+            PC->IsInputKeyDown(EKeys::SpaceBar) || PC->IsInputKeyDown(EKeys::LeftShift) ||
+            PC->IsInputKeyDown(EKeys::RightMouseButton) ||
+            FMath::Abs(PC->GetInputAnalogKeyState(EKeys::MouseX)) > 0.01f ||
+            FMath::Abs(PC->GetInputAnalogKeyState(EKeys::MouseY)) > 0.01f ||
+            FMath::Abs(PC->GetInputAnalogKeyState(EKeys::Gamepad_RightX)) > 0.2f ||
+            FMath::Abs(PC->GetInputAnalogKeyState(EKeys::Gamepad_RightY)) > 0.2f));
+}
+
 class FAutoModule final : public IModuleInterface
 {
 public:
@@ -59,23 +108,13 @@ private:
         BoundPawn = &Pawn;
         BoundWorld = Pawn.GetWorld();
         Binding = MakeUnique<FPawnWorld>(Pawn);
-        Binding->InputBlocked = [this]()
-        {
-            APawn* Current = BoundPawn.Get();
-            auto* PC = Current ? Cast<APlayerController>(Current->GetController()) : nullptr;
-            return !IsValid(PC) || !PC->IsLocalController() || PC->GetPawn() != Current ||
-                   !PC->InputEnabled() || !Current->InputEnabled() || Current->IsMoveInputIgnored() ||
-                   !BoundWorld.IsValid() || BoundWorld->IsPaused() || PC->bCinematicMode;
-        };
-        Binding->Brake = [](APawn& Actor)
-        {
-            if (auto* Floating = Cast<UFloatingPawnMovement>(Actor.GetMovementComponent()))
-                Floating->StopMovementImmediately();
-        };
-        Binding->Discover = DiscoverTargets;
-        Binding->bUseNavigation = true;
+        Binding->ConfigureDefaults();
         Session = MakeUnique<FSession>(FApp::GetProjectName(), *Binding);
-        if (!Session->Register(Binding->Movement()) || !Session->Connect(Ticket))
+        const bool bRegistered = Session->Register(Binding->Movement());
+        if (FParse::Param(FCommandLine::Get(), TEXT("PlayRelayFirstPerson")))
+            Binding->EnableFirstPerson(*Session);
+        OnPawnBinding().Broadcast(Pawn, *Binding, *Session);
+        if (!bRegistered || !Session->Connect(Ticket))
         {
             Reset();
             Ticket.Reset();
@@ -107,11 +146,7 @@ private:
             return;
 
         // The game handles native input. Only transfer authority, never synthesize another keypress.
-        const bool bNative = PC->IsInputKeyDown(EKeys::W) || PC->IsInputKeyDown(EKeys::A) ||
-            PC->IsInputKeyDown(EKeys::S) || PC->IsInputKeyDown(EKeys::D) || PC->IsInputKeyDown(EKeys::E) ||
-            PC->IsInputKeyDown(EKeys::LeftMouseButton) || PC->IsInputKeyDown(EKeys::F7) ||
-            FMath::Abs(PC->GetInputAnalogKeyState(EKeys::Gamepad_LeftX)) > 0.2f ||
-            FMath::Abs(PC->GetInputAnalogKeyState(EKeys::Gamepad_LeftY)) > 0.2f;
+        const bool bNative = Binding->HasNativeInput();
         Session->Tick(DeltaSeconds, 0, PC->WasInputKeyJustPressed(EKeys::F8), bNative);
         if (Session->IsConnected())
             Binding->ContinueInput();

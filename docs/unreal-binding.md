@@ -1,5 +1,7 @@
 # Unreal: bind an existing pawn
 
+See [first-person controls, perception and registration hooks](pawn-extensions.md) to add actions from game code. If your game creates its own session use [extension mode](extensions.md) instead of starting a second controller.
+
 Use `playrelay init PATH` on a development copy, then `playrelay run PATH --runtime "$UE" --check`. For a managed player use `--ticket "$TICKET"` instead of `--check`. These commands apply the project setup and flags below. The launcher disables auto-start of Epic's separate MCP server for this process only.
 
 Install the [project plugin](../adapters/unreal/PlayRelay) in a trusted C++ project, rebuild its Development Editor target, then launch the project with `-game -PlayRelayAuto -PlayRelay=<absolute adapter ticket path>`. The plugin waits for a single local player to possess a pawn in a standalone game world. **No game module dependency, custom GameMode or tick hook is required.** A project without marked actors can still report its pawn position, driver and tick; `entities` is empty. The plugin does not invent targets.

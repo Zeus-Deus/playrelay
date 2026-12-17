@@ -59,6 +59,26 @@ def main(argv=None) -> int:
     parser.add_argument("--version", action="version", version=RELEASE)
     commands = parser.add_subparsers(dest="command", required=True)
     register_scenario(commands)
+    diagnose = commands.add_parser(
+        "diagnose", help="record private inspector metrics or classify a local log"
+    )
+    diagnose.add_argument(
+        "ticket", nargs="?", type=Path, help="inspector ticket (omit for log-only analysis)"
+    )
+    diagnose.add_argument("--log", type=Path)
+    diagnose.add_argument("--out", type=Path, help="new evidence path for live recording")
+    diagnose.add_argument("--seconds", type=int, default=60)
+    doctor = commands.add_parser("doctor", help="check installation and compare with the current chat")
+    doctor.add_argument(
+        "--chat-version", help="framework from relay_status, or missing if no tools are visible"
+    )
+    doctor.add_argument(
+        "--mcp", action="store_true", help="also initialize a separate stdio host and verify its tools"
+    )
+    preview = commands.add_parser("preview", help="hold one private browser station across game launches")
+    preview.add_argument("--port", type=int, default=0)
+    preview.add_argument("--compose", action="store_true")
+    preview.add_argument("--spectator", action="store_true", help="do not offer browser control")
     commands.add_parser("sessions", help="list local managed brokers without sharing tickets")
     watch = commands.add_parser("watch", help="open a spectator-only viewer for a local owner")
     watch.add_argument("owner_id", help="exact owner_id from sessions")
@@ -66,6 +86,9 @@ def main(argv=None) -> int:
     init = commands.add_parser("init", help="install a development adapter into one project")
     init.add_argument("project", type=Path, nargs="?", default=Path.cwd())
     init.add_argument("--custom", action="store_true", help="use an existing game-owned adapter")
+    init.add_argument(
+        "--extension", action="store_true", help="manage framework files alongside a game-owned binding"
+    )
     init.add_argument("--example", help="Cargo example name for a custom Bevy binding")
     init.add_argument("--dry-run", action="store_true", help="show proposed changes without writing")
     update = init.add_mutually_exclusive_group()
@@ -99,6 +122,11 @@ def main(argv=None) -> int:
         "--startup", type=int, default=180, help="seconds to wait for game attachment after build"
     )
     run.add_argument("--log", type=Path, help="new private file for build and game output")
+    run.add_argument("--diagnostics", type=Path, help="record private inspector evidence to a new file")
+    run.add_argument("--audio", action="store_true", help="opt in to Unreal game audio streaming")
+    run.add_argument(
+        "--first-person", action="store_true", help="enable first-person input on the Unreal pawn"
+    )
     broker = run.add_mutually_exclusive_group()
     broker.add_argument("--ticket", type=Path, help="join an existing managed session using adapter.json")
     broker.add_argument(
@@ -140,6 +168,23 @@ def main(argv=None) -> int:
             )
     args = parser.parse_args(argv)
     try:
+        if args.command in ("preview", "doctor"):
+            from playrelay import host
+
+            return host.preview(args) if args.command == "preview" else host.doctor(args)
+        if args.command == "diagnose":
+            from playrelay import diagnostics
+
+            if args.ticket and args.out:
+                result = diagnostics.monitor(args.ticket, args.out, seconds=args.seconds, log=args.log)
+            elif args.log and not args.ticket and not args.out:
+                result = diagnostics.scan(args.log)
+            else:
+                raise RelayError(
+                    "invalid_arguments", "Supply an inspector ticket and --out, or only --log."
+                )
+            print(json.dumps(result, indent=2))
+            return 0
         if args.command == "test":
             from playrelay import scenarios
 
@@ -168,6 +213,7 @@ def main(argv=None) -> int:
                 undo=args.undo,
                 upgrade=args.upgrade,
                 adopt=args.adopt,
+                **({"extension": True} if args.extension else {}),
             )
             print(json.dumps(result, indent=2))
             return 0

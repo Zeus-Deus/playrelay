@@ -5,6 +5,7 @@
 #include "Misc/App.h"
 #include "Misc/CommandLine.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
+#include "RelayAudio.h"
 #include "RelayChannel.h"
 #include "RelayEvents.h"
 #include "RelayLab.h"
@@ -52,6 +53,19 @@ static bool ReadButtons(const FJsonObject& Args, uint8& Mask)
     return true;
 }
 
+static bool OptionalInt(const FJsonObject& Args, const TCHAR* Field, int32 Low, int32 High, int32& Out)
+{
+    Out = 0;
+    if (!Args.HasField(Field))
+        return true;
+    double Number;
+    if (!Args.HasTypedField<EJson::Number>(Field) || !Args.TryGetNumberField(Field, Number) ||
+        !FMath::IsFinite(Number) || Number < Low || Number > High || Number != FMath::TruncToDouble(Number))
+        return false;
+    Out = static_cast<int32>(Number);
+    return true;
+}
+
 class FSession::FImpl
 {
 public:
@@ -66,6 +80,9 @@ public:
     FProfile Profile;
     FChannel Channel;
     TUniquePtr<FVideo> Video;
+    TUniquePtr<FAudio> Audio;
+    bool bEnableAudio = false;
+    bool bSuppliedAudio = false;
     TUniquePtr<FLab> Lab;
     int32 Speed = 1;
     int64 Tick = 0;
@@ -75,10 +92,19 @@ public:
     FString Lease;
     uint8 Held = 0;
     uint8 Pending = 0;
+    FHumanInput Human;
+    uint16 PendingAux = 0;
     double Expires = 0;
     bool bWaitForRelease = false;
 
     FString DriverName() const { return Driver == EDriver::Agent ? TEXT("agent") : TEXT("human"); }
+
+    void ClearInput()
+    {
+        Held = Pending = 0;
+        PendingAux = 0;
+        Human = {};
+    }
 
     void Handoff(EDriver Next)
     {
@@ -90,7 +116,7 @@ public:
             Speed = 1;
             Accumulator = 0;
         }
-        Held = Pending = 0;
+        ClearInput();
         Lease = FGuid::NewGuid().ToString(EGuidFormats::Digits);
         Driver = Next;
         Events.Append(Tick, {TEXT("handoff"), DriverName(), {}, {}});
@@ -114,6 +140,9 @@ public:
     {
         const uint8 Input = Held | Pending;
         ++Tick;
+        if (Driver == EDriver::Remote && World.SupportsFirstPerson())
+            World.HumanInput({Human.DX, Human.DY, static_cast<uint16>(Human.Aux | PendingAux)});
+        Human.DX = Human.DY = PendingAux = 0;
         Events.Append(Tick, World.Step(Input));
         if (Lab)
             Lab->OnStep(Input);
@@ -170,8 +199,15 @@ public:
         return Success(Stamp(Data));
     }
 
+    void StartAudio()
+    {
+        if (bEnableAudio && !Audio)
+            Audio = MakeUnique<FAudio>(bSuppliedAudio);
+    }
+
     TSharedPtr<FJsonObject> Dispatch(const FJsonObject& Message)
     {
+        StartAudio();
         FString Op, Role, Credential;
         const TSharedPtr<FJsonObject>* Params;
         if (!Message.TryGetStringField(TEXT("op"), Op) || !Message.TryGetStringField(TEXT("role"), Role) ||
@@ -186,14 +222,28 @@ public:
             Lab = MakeUnique<FLab>(*World.Simulation(), Mechanics);
         if (!bPlayer && !bHuman && !bDebug && Role != TEXT("spectator"))
             return Error(TEXT("forbidden"));
+        if (Op == TEXT("audio"))
+        {
+            if (!bHuman && Role != TEXT("spectator"))
+                return Error(TEXT("forbidden"));
+            if (!Audio)
+                return Error(TEXT("unsupported"));
+            auto Data = MakeShared<FJsonObject>();
+            const FString Reason = Audio->Read(Args, *Data);
+            return Reason.IsEmpty() ? Success(Data) : Error(Reason);
+        }
         if (Op == TEXT("describe"))
         {
             auto Info = Mechanics.Describe(Game, Rate);
             TArray<TSharedPtr<FJsonValue>> Caps;
             for (const TCHAR* Cap : {TEXT("play"), TEXT("events"), TEXT("takeover")})
                 Caps.Add(MakeShared<FJsonValueString>(Cap));
+            if (World.SupportsFirstPerson())
+                Caps.Add(MakeShared<FJsonValueString>(TEXT("first_person")));
             if (Video && Video->IsBound())
                 Caps.Add(MakeShared<FJsonValueString>(TEXT("frame")));
+            if (Audio && Audio->IsBound())
+                Caps.Add(MakeShared<FJsonValueString>(TEXT("audio")));
             if (bDebug)
                 Caps.Add(MakeShared<FJsonValueString>(TEXT("profile")));
             if (Lab && Role == TEXT("developer"))
@@ -260,8 +310,16 @@ public:
             if (Op == TEXT("input"))
             {
                 uint8 Mask;
-                if (!ReadButtons(Args, Mask))
+                int32 DX, DY, Aux;
+                if (!ReadButtons(Args, Mask) || !OptionalInt(Args, TEXT("dx"), -2048, 2048, DX) ||
+                    !OptionalInt(Args, TEXT("dy"), -2048, 2048, DY) || !OptionalInt(Args, TEXT("aux"), 0, 65535, Aux))
                     return Error(TEXT("invalid_arguments"));
+                if ((DX || DY || Aux) && !World.SupportsFirstPerson())
+                    return Error(TEXT("unsupported"));
+                Human.DX = FMath::Clamp(Human.DX + DX, -2048, 2048);
+                Human.DY = FMath::Clamp(Human.DY + DY, -2048, 2048);
+                PendingAux |= Aux & ~Human.Aux;
+                Human.Aux = static_cast<uint16>(Aux);
                 SetHeld(Mask);
                 Expires = FPlatformTime::Seconds() + 0.4;
                 return Success(Stamp());
@@ -308,14 +366,18 @@ public:
             Handoff(EDriver::Local);
         if (Driver == EDriver::Local)
             SetHeld(Local);
-        if (Driver == EDriver::Remote && Held && FPlatformTime::Seconds() >= Expires)
+        if (Driver == EDriver::Remote && (Held || Pending || Human.Aux || PendingAux || Human.DX || Human.DY) &&
+            FPlatformTime::Seconds() >= Expires)
         {
-            Held = Pending = 0;
+            ClearInput();
+            if (World.SupportsFirstPerson())
+                World.Cancel();
             Events.Append(Tick, {TEXT("input_expired"), {}, {}, {}});
         }
         if (Channel.IsOpen() && !Channel.Read([this](const FJsonObject& Message) { return Dispatch(Message); }))
         {
             ResetLab();
+            Audio.Reset();
             Video.Reset();
             Channel.Close();
             Handoff(EDriver::Local);
@@ -341,11 +403,14 @@ public:
             if (!Channel.Send(Notify))
                 Channel.Close();
         }
+        if (Channel.IsReady())
+            StartAudio();
         if (Channel.IsReady() && Video && !Video->IsBound())
             Video->Bind(Channel.GetPort(), Channel.GetMediaToken());
         if (!Channel.IsOpen() || !Channel.Flush())
         {
             ResetLab();
+            Audio.Reset();
             Video.Reset();
             Channel.Close();
             Handoff(EDriver::Local);
@@ -376,16 +441,23 @@ bool FSession::Unregister(const FString& Id)
     return true;
 }
 
-bool FSession::Connect(const FString& Ticket)
+bool FSession::Connect(const FString& Ticket, bool bGameAudio)
 {
     const bool bVideo = FParse::Param(FCommandLine::Get(), TEXT("PlayRelayVideo")) && FApp::CanEverRender();
     if (!Impl->Channel.Open(Ticket, bVideo))
         return false;
     Impl->Sent = 0;
+    Impl->bSuppliedAudio = bGameAudio;
+    Impl->bEnableAudio = FParse::Param(FCommandLine::Get(), TEXT("PlayRelayAudio"));
     if (bVideo)
         Impl->Video = MakeUnique<FVideo>();
     Impl->Handoff(EDriver::Agent);
     return true;
+}
+
+bool FSession::SubmitAudio(TConstArrayView<int16> Stereo, int32 Rate)
+{
+    return Impl->Audio && Impl->Audio->Submit(Stereo, Rate);
 }
 
 void FSession::Tick(float DeltaSeconds, uint8 LocalButtons, bool bHandBack, bool bNativeInput)

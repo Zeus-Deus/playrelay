@@ -3,6 +3,9 @@
 #include "PlayRelay.h"
 #include "UObject/WeakObjectPtr.h"
 
+// Project modules can compile their legacy binding when a stock adapter is rolled back.
+#define PLAYRELAY_PAWN_EXTENSIONS 1
+
 class AActor;
 class APawn;
 
@@ -22,6 +25,18 @@ struct FPawnTarget
 };
 
 class FPawnRoute;
+class FPawnWorld;
+
+struct FPawnOffer
+{
+    FString Id;
+    FString Label;
+    FString Destination; // a currently visible target ID
+};
+
+// Register game mechanics before the automatic session connects. Remove the delegate on unload.
+DECLARE_MULTICAST_DELEGATE_ThreeParams(FOnPawnBinding, APawn&, FPawnWorld&, FSession&);
+PLAYRELAY_API FOnPawnBinding& OnPawnBinding();
 
 /** Opt-in ground-plane adapter for existing pawns. Bind visibility and interaction to game rules. */
 class PLAYRELAY_API FPawnWorld final : public IWorld
@@ -31,6 +46,15 @@ public:
     virtual ~FPawnWorld() override;
     bool Add(FPawnTarget Target);
     FMechanic Movement();
+    // Install live tag discovery, possession/input checks, navigation and braking.
+    void ConfigureDefaults();
+    bool EnableFirstPerson(FSession& Session);
+    bool HasNativeInput() const;
+    bool CanAct() const { return Pawn.IsValid() && !Blocked(); }
+    TFunction<TArray<FPawnOffer>(const TSet<FString>& VisibleIds)> Offers;
+    FEvent Follow(const FString& OfferId, const FString& Completion);
+    // Additional human-only controls. Zero on expiry, cancellation and handoff.
+    TFunction<void(APawn&, uint16 Held, uint16 Previous)> Auxiliary;
     // Call after the session tick when native frames can outnumber controller steps.
     void ContinueInput();
     TFunction<FString()> Objective;
@@ -43,6 +67,8 @@ public:
 
     virtual FObject Observe() const override;
     virtual FEvent Step(uint8 Buttons) override;
+    virtual bool SupportsFirstPerson() const override { return bFirstPerson; }
+    virtual void HumanInput(const FHumanInput& Input) override;
     virtual void Cancel() override;
     virtual FObject Inspect() const override;
 
@@ -59,9 +85,27 @@ private:
     int32 Stalled = 0;
     uint8 Previous = 0;
     int64 InputTicks = 0;
+    bool bFirstPerson = false;
+    uint16 LastAux = 0;
+    bool bLowered = false;
+    FString Stance;
+    FString Walk;
+    int32 Remaining = 0;
+    FVector WalkOrigin = FVector::ZeroVector;
+    FString Offer, Arrival;
+    TSet<FString> VisibleIds() const;
+    TArray<FPawnOffer> CurrentOffers(const TSet<FString>& InView) const;
+    FEvent Move(uint8 Buttons);
+    void StopMotion();
+    FEvent FirstPerson(const FString& Name, const FString& Choice);
+    bool Turn(double Yaw, double Pitch, bool bLevel = false);
+    FString Focus() const;
+    FEvent Use();
+    void DescribeView(FObject Data, FObject Self) const;
+    void DescribeDirection(FObject Entity, const FVector& Location) const;
     bool Visible(const FPawnTarget& Target) const;
     void Refresh() const;
     bool Blocked() const;
-    FEvent Act(const FString& Name, const FString& Id);
+    virtual FEvent Act(const FString& Name, const FString& Id) override;
 };
 }

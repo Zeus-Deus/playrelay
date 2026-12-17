@@ -33,15 +33,27 @@ private:
         double Captured = 0;
     };
 
+    struct FSlot
+    {
+        TUniquePtr<FRHIGPUTextureReadback> Copy;
+        FIntPoint Size = FIntPoint::ZeroValue;
+        EPixelFormat Format = PF_Unknown;
+        uint64 Number = 0; // Zero means reusable; otherwise owned by the GPU.
+        bool IsReady() const { return Copy->IsReady(); }
+        double Captured = 0;
+    };
+
     void Present(SWindow& InWindow, ISlateViewportProvider& Viewport);
-    void Readback();
+    void Poll(double Now);
+    bool Readback(FSlot& Slot);
     void Publish(ISocketSubsystem& Sockets, int32 Port, const FString& Token);
     bool Exchange(FSocket& Socket, const uint8* Data, int32 Count, double Deadline);
 
     TWeakPtr<SWindow> Window;
     FDelegateHandle Handle;
     IImageWrapperModule* Images = nullptr;
-    TUniquePtr<FRHIGPUTextureReadback> Pending;
+    FSlot Slots[3];
+    uint64 LastRead = 0;
     FFrame Capture;
     double Next = 0;
 
@@ -50,6 +62,7 @@ private:
     FCriticalSection Mutex;
     FFrame Latest;
     std::atomic<bool> Stopping{false};
+    std::atomic<uint64> Submitted{0}, PeakPending{0}, Full{0}, Discarded{0};
     std::atomic<uint64> Presented{0}, Copied{0}, Superseded{0}, Acknowledged{0}, Failures{0};
 };
 }

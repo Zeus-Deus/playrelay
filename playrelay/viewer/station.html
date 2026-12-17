@@ -15,10 +15,19 @@
           <path fill="currentColor" d="M2 4Q2 1 5 3L22 14Q25 16 22 18L5 29Q2 31 2 28Z"/>
           <path fill="var(--mint)" d="M14 4V0L29 11Q34 16 29 21L14 32V28L26 19Q30 16 26 13Z"/>
         </svg>
-        PlayRelay
+        <span>PlayRelay</span>
       </h1>
       <span id="role"></span>
       <span id="signal" role="status">Connecting</span>
+      <button id="audio" aria-label="Enable audio" title="Enable audio" aria-pressed="false" hidden>
+        <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="currentColor" d="M2 9H6L12 4V20L6 15H2Z"/>
+          <g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <path class="mute" d="M16 9L22 15M22 9L16 15"/>
+            <path class="wave" d="M16 9Q19 12 16 15M19 6Q25 12 19 18"/>
+          </g>
+        </svg>
+      </button>
       <button id="expand" aria-label="Enter fullscreen" title="Enter fullscreen">
         <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
           <path fill="none" stroke="currentColor" stroke-width="2" d="M7 2H2V7M13 2H18V7M7 18H2V13M13 18H18V13"/>
@@ -26,7 +35,7 @@
       </button>
     </header>
     <section id="stage" aria-label="Game stream">
-      <img alt="Live game view" hidden>
+      <img alt="Live game view" draggable="false" hidden>
       <p id="message" role="status">Connecting to the game…</p>
     </section>
     <footer>
@@ -40,8 +49,18 @@
         <span><kbd>M</kbd> Menu</span>
         <span><kbd>R</kbd> Restart</span>
       </div>
+      <button id="look" hidden>Lock mouse</button>
       <button id="handoff" hidden>Take control</button>
     </footer>
+    <div id="first" hidden>
+      <strong>First person</strong>
+      <span class="mouse">Click the view to look · Esc to unlock</span>
+      <span class="touch">Drag the view to look</span>
+      <span class="mouse"><kbd>C</kbd> Crouch</span>
+      <span class="mouse"><kbd>Space</kbd> Jump</span>
+      <span class="mouse"><kbd>Shift</kbd> Sprint</span>
+      <span class="mouse">Left / right click · Primary / secondary</span>
+    </div>
     <p id="notice" role="alert"></p>
     <div id="pad" hidden>
       <div id="directions" role="group" aria-label="Movement">
@@ -54,6 +73,13 @@
         <button data-key="interact">Interact</button>
         <button data-key="menu">Menu</button>
         <button data-key="restart">Restart</button>
+        <div id="aux" hidden>
+          <button data-key="1">Crouch</button>
+          <button data-key="2">Jump</button>
+          <button data-key="4">Sprint</button>
+          <button data-key="8">Primary</button>
+          <button data-key="16">Secondary</button>
+        </div>
       </div>
     </div>
   </main>

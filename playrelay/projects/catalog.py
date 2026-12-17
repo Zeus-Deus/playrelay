@@ -31,13 +31,16 @@ def manifest(project, release):
 
 
 def record(project, mode, release, policy, adopted_from=None):
-    if mode not in ("auto", "adopted") or policy not in ("follow", "pinned"):
+    if mode == "extension" and project.engine != "unreal":
+        raise RelayError("unsupported", "Game-owned session mode requires an Unreal project.")
+    if mode not in ("auto", "adopted", "extension") or policy not in ("follow", "pinned"):
         raise RelayError("conflict")
-    if mode == "adopted":
+    adopted = mode == "adopted" or (mode == "extension" and adopted_from is not None)
+    if adopted:
         manifest(project, adopted_from)
     return {
         "version": 2,
-        **({"adopted_from": adopted_from} if mode == "adopted" else {}),
+        **({"adopted_from": adopted_from} if adopted else {}),
         "engine": project.engine,
         "descriptor": project.file.name,
         "mode": mode,
@@ -100,6 +103,25 @@ def read_file(project, name):
     return path.read_bytes()
 
 
+def _stock_plugin(project, files):
+    # Reject extra modules even if every known file is intact. Generated output isn't source.
+    root = Path("Plugins/PlayRelay")
+    directories = {d for name in files for d in name.parents if d.is_relative_to(root)}
+    for directory in directories:
+        for path in (project.root / directory).iterdir():
+            name = path.relative_to(project.root)
+            if name in files or name in directories:
+                continue
+            if (
+                directory == root
+                and path.name in ("Binaries", "Intermediate")
+                and not path.is_symlink()
+                and path.is_dir()
+            ):
+                continue
+            raise RelayError("modified", "Move non-stock plugin files into the game before migration.")
+
+
 def identify(project, config):
     if project.engine == "bevy" and not _checked(project.root, BINDING).is_file():
         raise RelayError("modified", "Missing game binding.")
@@ -122,6 +144,8 @@ def identify(project, config):
                 for extra in other.get(project.engine, {}).keys() - manifest(project, release).keys():
                     if _checked(project.root, Path(extra)).exists():
                         raise RelayError("conflict", f"Unexpected managed path: {extra}")
+            if config.get("mode") == "extension":
+                _stock_plugin(project, files)
             return release, files
     raise RelayError(
         "modified", "Managed adapter changed or incomplete. Keep local edits; review before migration."

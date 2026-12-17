@@ -36,7 +36,7 @@ class Sync(unittest.TestCase):
         info = json.loads(self.meta.read_bytes())
         self.assertEqual(info["version"], 2)
         self.assertEqual(info["policy"], "follow")
-        self.assertEqual(info["release"], "0.3.1")
+        self.assertEqual(info["release"], "0.4.0")
         self.assertEqual(info["protocol"], 1)
         self.assertIn("addons/playrelay/seat.gd", info["files"])
         self.assertNotIn(str(self.root), str(info))
@@ -66,7 +66,7 @@ class Sync(unittest.TestCase):
 
     def previous(self):
         self.cli("init")
-        seat = self.seat.read_bytes().replace(b'\t\t\tinfo.adapter_release = "0.3.1"\n', b"")
+        seat = self.seat.read_bytes().replace(b'\t\t\tinfo.adapter_release = "0.4.0"\n', b"")
         self.seat.write_bytes(seat)
         config = json.loads(self.meta.read_bytes())
         previous = {k: config[k] for k in ("version", "engine", "descriptor", "mode", "example")}
@@ -278,7 +278,7 @@ with exclusive(detect(sys.argv[1])) as fd:
         old["version"] = 1
         self.meta.write_text(json.dumps(old))
         ops = self.meta.parent / "adapter/src/operations.rs"
-        source = ops.read_bytes().replace(b'        "adapter_release": "0.3.1",\n', b"")
+        source = ops.read_bytes().replace(b'        "adapter_release": "0.4.0",\n', b"")
         ops.write_bytes(source)
         self.cli("run", "--runtime", "/usr/bin/false", "--check", error="build_failed")
         self.assertEqual(ops.read_bytes(), source)
@@ -317,7 +317,7 @@ with exclusive(detect(sys.argv[1])) as fd:
         previous = self.meta.parent / ".sync/previous.json"
         previous.write_bytes(b"not a snapshot")
         self.cli("sync", "--rollback", error="invalid_project")
-        self.assertEqual(self.cli("sync", "--follow")["release"], "0.3.1")
+        self.assertEqual(self.cli("sync", "--follow")["release"], "0.4.0")
         self.assertIn(b"not a snapshot", [p.read_bytes() for p in previous.parent.glob("saved-*")])
 
     def test_no_hard_link_crash_window(self):

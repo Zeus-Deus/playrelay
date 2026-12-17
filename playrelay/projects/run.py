@@ -12,6 +12,7 @@ from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path
 
 from playrelay.client import Client, RelayError
+from playrelay.contracts import verify_extensions
 from playrelay.managed import ManagedPlayer
 from playrelay.projects import configuration
 from playrelay.projects.engines import detect
@@ -171,6 +172,9 @@ def launch(options, ready):
     with exclusive(project) as lease, ExitStack() as stack:
         recover(project, dry_run=options.no_build)
         config = configuration(project)
+        from playrelay.projects import read_extensions
+
+        extensions = read_extensions(project)
         if options.ticket:
             ticket, client = _borrow(options.ticket, stack)
         else:
@@ -180,9 +184,12 @@ def launch(options, ready):
             client = Client(ticket.with_name("player.json"))
         recipe = plan(project, config, options, ticket)
         log = subprocess.DEVNULL
-        if options.log:
+        log_path = options.log
+        if getattr(options, "diagnostics", None) and not log_path:
+            log_path = Path(stack.enter_context(tempfile.TemporaryDirectory())) / "game.log"
+        if log_path:
             try:
-                file = os.open(options.log, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                file = os.open(log_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
             except FileExistsError:
                 raise RelayError("log_exists", "Choose a new private log file.") from None
             log = stack.enter_context(os.fdopen(file, "wb"))
@@ -200,6 +207,12 @@ def launch(options, ready):
                             )
                     artifacts.seek(0)
                     recipe.built(artifacts)
+            if getattr(options, "diagnostics", None):
+                from playrelay import diagnostics
+
+                children.enter_context(
+                    diagnostics.record(ticket.with_name("inspector.json"), options.diagnostics, log_path)
+                )
             game = children.enter_context(
                 _child(recipe.game, project.root, output=log, errors=log, lease=lease)
             )
@@ -211,6 +224,9 @@ def launch(options, ready):
                         "adapter_mismatch",
                         "The game loaded a different adapter. Rebuild the development target.",
                     )
+            if read_extensions(project) != extensions:
+                raise RelayError("extension_changed", "Extension declarations changed during launch.")
+            info["extensions"] = verify_extensions(extensions, info)
             info["sync"] = report
         if not options.mcp:
             if not options.check and not options.ticket:

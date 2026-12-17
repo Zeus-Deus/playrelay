@@ -4,6 +4,8 @@ Use a trusted development copy. `init` reads project metadata and writes an adap
 
 ## Update an existing project
 
+For new gameplay code, use [project extensions](extensions.md). An extension is a declaration checked against game code, not a Python plugin loaded into the broker. Keep a custom fork intact until its game-specific changes have been ported and played on a separate development copy.
+
 **One installation, many projects.** Update the Git plugin once in the profile that owns it. Use [its bundled CLI](#install-once) to launch each game. A separately installed CLI, a checked-out broker and an existing Docker image do not follow a plugin update. `playrelay --version` identifies the launcher; `relay_status` reports the running host's `framework`. Reconnect MCP when idle if these differ or that field is missing. A stale broker ticket won't launch a managed game. Updating files cannot hot-reload an already connected MCP process.
 
 `playrelay run` (including `--check`, `--ticket` and `--mcp`) takes the project lock, compares the adapter with the launcher's local catalog, updates only changed framework files and starts the normal development build. No package lookup or download is needed for sync itself. A current installation is not rewritten. Merely opening an editor or chat, calling `relay_start`, or launching outside PlayRelay doesn't run this check. Close independently started editors and builds first: they don't participate in PlayRelay's lock.

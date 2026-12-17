@@ -37,7 +37,8 @@ bool ALatchDoor::TryInteract(APawn* Player)
 
 ALatchMode::ALatchMode()
 {
-    DefaultPawnClass = ADefaultPawn::StaticClass();
+    DefaultPawnClass = FParse::Param(FCommandLine::Get(), TEXT("PlayRelayFirstPerson"))
+        ? ALatchWalker::StaticClass() : ADefaultPawn::StaticClass();
     PrimaryActorTick.bCanEverTick = true;
     PrimaryActorTick.bStartWithTickEnabled = true;
 }
@@ -47,7 +48,17 @@ void ALatchMode::BeginPlay()
     Super::BeginPlay();
     auto* PC = GetWorld()->GetFirstPlayerController();
     APawn* Pawn = PC->GetPawn();
-    CastChecked<UFloatingPawnMovement>(Pawn->GetMovementComponent())->MaxSpeed = 360;
+    if (auto* Floating = Cast<UFloatingPawnMovement>(Pawn->GetMovementComponent()))
+        Floating->MaxSpeed = 360;
+    else
+    {
+        auto* Floor = GetWorld()->SpawnActor<AStaticMeshActor>();
+        auto* Mesh = Floor->GetStaticMeshComponent();
+        Mesh->SetMobility(EComponentMobility::Movable);
+        Mesh->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")));
+        Floor->SetActorScale3D(FVector(40, 20, .4));
+        Floor->SetActorLocation(Pawn->GetActorLocation() + FVector(800, 0, -110));
+    }
     PC->SetControlRotation(FRotator::ZeroRotator);
     if (FParse::Param(FCommandLine::Get(), TEXT("LatchRooms")))
     {
@@ -60,7 +71,10 @@ void ALatchMode::BeginPlay()
     {
         auto* Actor = GetWorld()->SpawnActor<ALatchDoor>();
         Actor->GetStaticMeshComponent()->SetStaticMesh(Cube);
-        Actor->SetActorLocation(Pawn->GetActorLocation() + FVector(X, Y, 0));
+        const bool bWalking = Pawn->IsA<ALatchWalker>();
+        Actor->SetActorLocation(Pawn->GetActorLocation() + FVector(X, Y, bWalking ? 45 : 0));
+        if (bWalking)
+            Actor->SetActorScale3D(FVector(1, 2, 2));
         if (bMarked && Tag)
             Actor->Tags.Add(FName(Tag));
         return Actor;
@@ -76,6 +90,7 @@ void ALatchMode::BeginPlay()
 void ALatchMode::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
+    TickBinding(DeltaSeconds);
     if (GetWorld()->GetTimeSeconds() > 5 && FParse::Param(FCommandLine::Get(), TEXT("LatchTimedRun")))
     {
         UE_LOG(LogTemp, Display, TEXT("Latch: timed run completed"));

@@ -39,6 +39,22 @@ class BrokerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("result", reply)
         return reader, writer
 
+    async def test_human_takeover_can_be_bound_to_an_exact_attachment(self):
+        reader, writer = await self.attach()
+        pending = asyncio.create_task(self.send("human", "describe"))
+        request = decode(await reader.readline())
+        writer.write(encode({"v": 1, "id": request["id"], "result": {"attachment": "spoof"}}))
+        reply, _, _ = await pending
+        generation = reply["result"]["attachment"]
+        self.assertNotEqual(generation, "spoof")
+        rejected, _, _ = await self.send("human", "takeover", {"attachment": "stale"})
+        self.assertEqual(rejected["error"]["code"], "stale_attachment")
+        pending = asyncio.create_task(self.send("human", "takeover", {"attachment": generation}))
+        request = decode(await asyncio.wait_for(reader.readline(), 2))
+        self.assertEqual(request["args"], {})
+        writer.write(encode({"v": 1, "id": request["id"], "result": {"lease": "new"}}))
+        self.assertEqual((await pending)[0]["result"]["lease"], "new")
+
     async def test_authenticated_round_trip_assigns_role_and_never_forwards_ticket(self):
         with self.assertRaises(RelayError) as caught:
             await asyncio.to_thread(self.player.call, "observe")

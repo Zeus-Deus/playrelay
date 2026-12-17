@@ -24,6 +24,8 @@ var steps := 0
 var score := 0
 var suns := SUNS.duplicate()
 var blocked_ticks := 0
+var pilotage := false
+var destination := GATE
 
 
 func _ready() -> void:
@@ -37,6 +39,7 @@ func _ready() -> void:
 		_obstacle(point, rock)
 	gate = _wall(Rect2(GATE.x - 12, 308, 24, 104))
 	var args := OS.get_cmdline_user_args()
+	pilotage = "--pilotage" in args
 	var flag := args.find("--playrelay")
 	if OS.is_debug_build() and not OS.has_feature("web") and flag >= 0 and flag + 1 < args.size():
 		relay = load("res://addons/playrelay/seat.gd").new()
@@ -64,12 +67,28 @@ func _obstacle(at: Vector2, shape: Shape2D) -> StaticBody2D:
 
 
 func describe() -> Dictionary:
-	return {"game": "Sunpost", "actions": [
+	var info := {"game": "Sunpost", "actions": [
 		{"name": "approach", "mechanic": "sail", "permission": "player", "version": 1,
 			"precondition": "Chart closed; visible target with clear passage"},
 		{"name": "interact", "mechanic": "deliver", "permission": "player", "version": 1,
 			"precondition": "Chart closed; unopened gate in range"},
 	]}
+	if pilotage:
+		info.actions[0].merge({"target":true, "target_kind":"entity", "completion":"moored"})
+		info.actions[1].merge({"target":true, "target_kind":"entity", "completion":"opened"})
+		info.actions.append({"name":"sail", "target":true, "target_kind":"route", "completion":"landfall",
+			"mechanic":"pilotage", "permission":"player", "version":1,
+			"precondition":"Chart closed; follow a nearby uncollected light"})
+	return info
+
+
+func _routes() -> Array:
+	var routes := []
+	for point in suns:
+		if boat.position.distance_to(point) <= 310:
+			routes.append({"id":"light_%d" % SUNS.find(point), "label":"Sunlight", "action":"sail",
+				"x":point.x, "y":point.y})
+	return routes
 
 
 func _in_range() -> bool:
@@ -77,11 +96,16 @@ func _in_range() -> bool:
 
 
 func observe() -> Dictionary:
-	return {"self": {"x": boat.position.x, "y": boat.position.y}, "goal": goal,
+	var view := {"self": {"x": boat.position.x, "y": boat.position.y}, "goal": goal,
 		"ui": {"menu": menu}, "score": score,
 		"objective": "Open" if not gate.collision_layer else "Deliver sunlight to the lighthouse gate",
 		"entities": [{"id": "gate", "label": "Lighthouse gate", "x": GATE.x, "y": GATE.y,
 			"in_range": _in_range()}]}
+	if pilotage:
+		view.routes = _routes()
+		if boat.position.distance_to(GATE) > 310:
+			view.entities = []
+	return view
 
 
 func inspect() -> Dictionary:
@@ -99,6 +123,17 @@ func stop_controls() -> void:
 
 
 func act(action: String, target: String) -> String:
+	if pilotage and action == "sail":
+		if menu:
+			return "menu_open"
+		for route in _routes():
+			if route.id == target:
+				goal = target
+				destination = Vector2(route.x, route.y)
+				blocked_ticks = 0
+				relay_event.emit("started", {"target": goal})
+				return ""
+		return "not_visible"
 	if action not in ["approach", "interact"]:
 		return "unknown_action"
 	if target != "gate":
@@ -106,6 +141,9 @@ func act(action: String, target: String) -> String:
 	if menu:
 		return "menu_open"
 	if action == "approach":
+		if pilotage and boat.position.distance_to(GATE) > 310:
+			return "not_visible"
+		destination = GATE
 		blocked_ticks = 0
 		goal = target
 		relay_event.emit("started", {"target": goal})
@@ -162,7 +200,7 @@ func _sail() -> void:
 	var direction := Vector2(int("right" in held) - int("left" in held),
 		int("down" in held) - int("up" in held)).normalized()
 	if goal:
-		direction = boat.position.direction_to(GATE)
+		direction = boat.position.direction_to(destination)
 	boat.velocity = direction * SPEED
 	if not direction.is_zero_approx():
 		steps += 1
@@ -179,7 +217,11 @@ func _sail() -> void:
 			relay_event.emit("blocked", {"target": goal})
 			goal = ""
 			boat.velocity = Vector2.ZERO
-	if goal and _in_range():
-		relay_event.emit("arrived", {"target": goal})
+	if goal and destination != GATE and destination not in suns:
+		relay_event.emit("landfall", {"target": goal})
+		goal = ""
+		boat.velocity = Vector2.ZERO
+	elif goal and _in_range():
+		relay_event.emit("moored" if pilotage else "arrived", {"target": goal})
 		goal = ""
 		boat.velocity = Vector2.ZERO

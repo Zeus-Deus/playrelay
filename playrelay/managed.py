@@ -28,7 +28,17 @@ def _tool(description, read_only=False):
 
 
 # These are local host operations. Never send them across the game protocol.
-BROKER_MODULES = ("__init__", "__main__", "broker", "client", "wire", "director", "media", "version")
+BROKER_MODULES = (
+    "__init__",
+    "__main__",
+    "broker",
+    "client",
+    "wire",
+    "director",
+    "media",
+    "version",
+    "contracts",
+)
 
 LIFECYCLE = {
     "sessions": _tool(
@@ -37,18 +47,31 @@ LIFECYCLE = {
         True,
     ),
     "status": _tool(
-        "Check whether this broker is running and a game is attached. Does not start anything.", True
+        "Check PlayRelay framework version, broker and connected game. Does not start anything.", True
     ),
     "start": _tool(
         "Start or reuse this player's private broker. For a trusted, initialized project, a coding agent "
         "can launch with this installation's CLI: playrelay run PROJECT --ticket PATH. For a Hermes Git "
         "install use python3 -IB PLUGIN_DIR run PROJECT --ticket PATH. Managed adapters sync on launch. "
-        "Use the returned adapter_ticket path without reading it. Check status and describe the game."
+        "Use the returned adapter_ticket path without reading it. Check status and describe the game. "
+        "Only when explicitly requested, backend=compose starts the bundled Docker Compose broker instead."
     ),
     "stop": _tool(
         "Disconnect the game and retire this server's broker and tickets. The game may exit on disconnect."
     ),
 }
+
+
+LIFECYCLE["start"]["inputSchema"]["properties"]["backend"] = {
+    "type": "string",
+    "enum": ["native", "compose"],
+}
+
+
+def valid_options(op, args):
+    return not args or (
+        op == "start" and args.keys() == {"backend"} and args["backend"] in ("native", "compose")
+    )
 
 
 def _identity(path):
@@ -99,7 +122,8 @@ class ManagedPlayer:
     def __init__(self, *, compose=False):
         self._owner = sessions.identity()
         self._publication: sessions.Publication | None = None
-        self.backend = "compose" if compose else "native"
+        self.default_backend = "compose" if compose else "native"
+        self.backend = self.default_backend
         self._lock = threading.Lock()
         self._closed = False
         self._root: Path | None = None
@@ -229,6 +253,7 @@ class ManagedPlayer:
                     proc.wait(timeout=3)
         self._process = None
         self._client = None
+        self.backend = self.default_backend
         if self._code is not None:
             self._code.cleanup()
             self._code = None
@@ -256,8 +281,12 @@ class ManagedPlayer:
         if self._client is not None:
             assert self._root is not None
             try:
-                self._client.call("describe")
+                description = self._client.call("describe")
                 status["attached"] = True
+                release = description.get("adapter_release")
+                status["adapter_release"] = (
+                    release if isinstance(release, str) and len(release) <= 32 else None
+                )
             except RelayError as exc:
                 if exc.code != "no_game":
                     raise
@@ -278,7 +307,7 @@ class ManagedPlayer:
     def call(self, op, **args):
         if os.getpid() != self._owner["owner_pid"] or self._closed:
             raise RelayError("disconnected")
-        if op in LIFECYCLE and args:
+        if op in LIFECYCLE and not valid_options(op, args):
             raise RelayError("invalid_arguments")
         # Discovery is independent of this owner's broker, even if a peer stalls.
         if op == "sessions":
@@ -293,8 +322,17 @@ class ManagedPlayer:
                 try:
                     if op == "stop" or (self._process and self._process.poll() is not None):
                         self._stop()
-                    if op == "start" and self._process is None:
-                        return self._start()
+                    if op == "start":
+                        backend = args.get("backend", self.backend)
+                        if backend != self.backend and (
+                            self._process is not None or self.default_backend == "compose"
+                        ):
+                            raise RelayError(
+                                "backend_conflict", "Do not switch a running or Compose-only broker."
+                            )
+                        if self._process is None:
+                            self.backend = backend
+                            return self._start()
                     return self._status()
                 except (OSError, subprocess.SubprocessError):
                     raise RelayError(

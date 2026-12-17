@@ -5,6 +5,7 @@ from pathlib import Path
 
 from playrelay.projects.catalog import BINDING, encoded, identify, installed, record, validate
 from playrelay.projects.engines import Project, assets, bind, detect, document
+from playrelay.projects.extensions import read_extensions
 from playrelay.projects.files import META, ORIGINAL, _apply, _checked, exclusive
 from playrelay.projects.updates import recover, remove_history, transition
 from playrelay.version import RELEASE
@@ -52,6 +53,7 @@ def synchronize(path, *, action="sync", dry_run=False):
     preview = dry_run or action == "check"
     with exclusive(project):
         recover(project, preview)
+        read_extensions(project)
         local = any((project.root / folder / "playrelay/broker.py").is_file() for folder in ("Bridge", "."))
         if dry_run and not _checked(project.root, META).exists():
             return {
@@ -70,52 +72,77 @@ def synchronize(path, *, action="sync", dry_run=False):
             return {**report, "dry_run": preview, "local_broker": local}
 
 
-def _adopt(project, present, dry_run):
+def _adopt(project, present, dry_run, mode="adopted"):
     if project.engine == "bevy" or not _enabled(project, project.file.read_bytes()):
         raise RelayError(
             "custom_binding", "Adoption requires an enabled stock development plugin or autoload."
         )
+    path = _checked(project.root, META)
+    original = path.read_bytes() if present else None
     if present and configuration(project)["mode"] != "custom":
         raise RelayError("conflict", "Project already managed.")
-    release, _ = identify(project, {})
-    config = record(project, "adopted", release, "follow", release)
+    release, _ = identify(project, {"mode": mode})
+    config = record(project, mode, release, "follow", release)
     if not dry_run:
-        path = _checked(project.root, META)
         if present:
-            _apply(project.root, {}, path, path.read_bytes(), encoded(config), False)
+            _apply(project.root, {}, _checked(project.root, META), original, encoded(config), False)
         else:
             _apply(project.root, {META: encoded(config)}, project.file, None, None, False)
     return {**config, "changes": [str(META)], "dry_run": dry_run}
 
 
-def initialize(path, *, custom=False, example=None, dry_run=False, undo=False, upgrade=False, adopt=False):
+def initialize(
+    path,
+    *,
+    custom=False,
+    example=None,
+    dry_run=False,
+    undo=False,
+    upgrade=False,
+    adopt=False,
+    extension=False,
+):
+    if extension and (custom or example is not None or undo or upgrade or adopt):
+        raise RelayError("invalid_arguments", "Use --extension on its own or with --dry-run.")
     if upgrade:
         if custom or example or undo or adopt:
             raise RelayError("custom_binding")
         report = synchronize(path, dry_run=dry_run)
         return {**report, "upgrade": bool(report["changes"])}
     project = detect(path)
+    if extension and project.engine != "unreal":
+        raise RelayError("unsupported", "Game-owned session mode requires an Unreal project.")
     root = project.root
     with exclusive(project):
         recover(project, dry_run)
+        if not undo:
+            read_extensions(project)
         meta = _checked(root, META)
         present = meta.is_file()
         if adopt:
             if custom or example or undo:
                 raise RelayError("invalid_arguments")
             return _adopt(project, present, dry_run)
+        if extension and not present and (root / "Plugins/PlayRelay").exists():
+            return _adopt(project, False, dry_run, "extension")
         if present or undo:
             config = configuration(project)
-            if (custom and config["mode"] != "custom") or (example and config["example"] != example):
+            if extension and config["mode"] == "custom":
+                return _adopt(project, True, dry_run, "extension")
+            if (
+                (custom and config["mode"] != "custom")
+                or (extension and config["mode"] != "extension")
+                or (example and config["example"] != example)
+            ):
                 raise RelayError("conflict", "Undo the previous installation before switching modes.")
         else:
             config = _record(project, "custom" if custom else "auto", example)
             if not custom:
-                config = record(project, "auto", RELEASE, "follow")
+                config = record(project, "extension" if extension else "auto", RELEASE, "follow")
         additions = {}
         before = project.file.read_bytes()
         after = before
-        if config["mode"] == "auto":
+        if config["mode"] in ("auto", "extension") and "adopted_from" not in config:
             if not present:
                 destinations = {
                     "unreal": ["Plugins/PlayRelay"],
@@ -131,21 +158,29 @@ def initialize(path, *, custom=False, example=None, dry_run=False, undo=False, u
                         )
             if project.engine != "bevy":
                 backup = _checked(root, ORIGINAL)
-                if present and not backup.is_file():
-                    raise RelayError("modified", "Missing original descriptor.")
-                original = backup.read_bytes() if present else before
-                expected = bind(project, original)
-                if undo and before != expected:
+                # A teammate's clone has no private pre-install descriptor. Never reconstruct it.
+                if undo and not backup.is_file():
                     raise RelayError(
-                        "modified", "Descriptor changed. Review the binding before continuing."
+                        "modified", "Missing original descriptor. Restore through version control."
                     )
-                after = original if undo else (before if present else expected)
                 additions[Path(".playrelay/.gitignore")] = b"/original\n"
-                additions[ORIGINAL] = original
+                if not present:
+                    after = bind(project, before)
+                    additions[ORIGINAL] = before
+                elif backup.is_file():
+                    original = backup.read_bytes()
+                    expected = bind(project, original)
+                    if undo and before != expected:
+                        raise RelayError(
+                            "modified", "Descriptor changed. Review the binding before continuing."
+                        )
+                    if undo:
+                        after = original
+                        additions[ORIGINAL] = original
             additions.update(identify(project, config)[1] if present else installed(project))
             if project.engine == "bevy" and (not present or undo):
                 additions[BINDING] = assets(project)[BINDING]
-        if config["mode"] == "adopted":
+        if "adopted_from" in config:
             identify(project, config)
             if undo and config["release"] != config["adopted_from"]:
                 raise RelayError(
@@ -185,6 +220,7 @@ def _enabled(project, data):
     plugins = document(data).get("Plugins")
     return (
         isinstance(plugins, list)
+        and sum(isinstance(p, dict) and str(p.get("Name")).casefold() == "playrelay" for p in plugins) == 1
         and any(
             isinstance(p, dict)
             and p.get("Name") == "PlayRelay"

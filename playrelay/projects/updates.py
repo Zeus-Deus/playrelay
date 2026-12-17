@@ -113,13 +113,17 @@ def _unpack(project, snapshot):
     return config, release, files
 
 
+def _ownership(config):
+    return config["mode"], config.get("adopted_from")
+
+
 def _history(project, raw):
     journal = document(raw)
     if journal.keys() != {"before", "after", "original"} or not isinstance(journal["original"], str):
         raise RelayError("invalid_history")
     before = _unpack(project, journal["before"])
     after = _unpack(project, journal["after"])
-    if before[0]["mode"] != after[0]["mode"] or after[0]["version"] != 2:
+    if _ownership(before[0]) != _ownership(after[0]) or after[0]["version"] != 2:
         raise RelayError("invalid_history")
     try:
         original = journal["original"].encode()
@@ -195,7 +199,7 @@ def _target(project, before, action):
         if not history:
             raise RelayError("no_rollback")
         prior, successor, _ = _history(project, history)
-        if successor[1] != release or successor[0]["mode"] != config["mode"]:
+        if successor[1] != release or _ownership(successor[0]) != _ownership(config):
             raise RelayError("invalid_history")
         _, release, files = prior
         policy = "pinned"

@@ -57,24 +57,29 @@ static bool InFrame(const APlayerController& PC, const FVector& Point)
            Clip.Z >= 0 && Clip.Z <= Clip.W;
 }
 
-static bool InView(const APawn& Pawn, const AActor& Target)
+bool VisibleHit(const APawn& Pawn, const FVector& Point, FHitResult& Hit)
 {
     auto* PC = Cast<APlayerController>(Pawn.GetController());
-    if (!IsValid(PC) || Target.IsHidden() || !Target.HasActorBegunPlay() || PC->HiddenActors.Contains(&Target))
-        return false;
-    const FVector Point = Target.GetActorLocation();
-    if (!InFrame(*PC, Point))
+    if (!IsValid(PC) || !InFrame(*PC, Point))
         return false;
     FVector Eye;
     FRotator Rotation;
     PC->GetPlayerViewPoint(Eye, Rotation);
     FCollisionQueryParams Query(SCENE_QUERY_STAT(PlayRelayVisibility), false, &Pawn);
-    FHitResult Hit;
-    if (!Pawn.GetWorld()->LineTraceSingleByChannel(Hit, Eye, Point, ECC_Visibility, Query) || Hit.GetActor() != &Target)
+    if (!Pawn.GetWorld()->LineTraceSingleByChannel(Hit, Eye, Point, ECC_Visibility, Query))
+        return false;
+    const auto* Target = Hit.GetActor();
+    if (!IsValid(Target) || Target->IsHidden() || !Target->HasActorBegunPlay() || PC->HiddenActors.Contains(Target))
         return false;
     auto* Mesh = Cast<UMeshComponent>(Hit.GetComponent());
     return Mesh && Mesh->IsVisible() && Mesh->ShouldRender() && Mesh->bRenderInMainPass &&
            !Mesh->bOnlyOwnerSee && !Mesh->bOwnerNoSee && !PC->HiddenPrimitiveComponents.Contains(Mesh);
+}
+
+static bool InView(const APawn& Pawn, const AActor& Target)
+{
+    FHitResult Hit;
+    return VisibleHit(Pawn, Target.GetActorLocation(), Hit) && Hit.GetActor() == &Target;
 }
 
 // Only the game's public Blueprint-callable bool TryInteract(APawn*) is eligible.

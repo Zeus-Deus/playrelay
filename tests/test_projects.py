@@ -264,3 +264,41 @@ class Projects(unittest.TestCase):
         self.meta.with_name("original").write_bytes(b"not a descriptor")
         self.cli("init", self.root, "--undo", error="invalid_project")
         self.assertEqual(self.ue.read_bytes(), before)
+
+    def test_parallel_unreal_builds_wait_for_the_shared_engine_mutex(self):
+        from playrelay.projects import detect
+        from playrelay.projects.launch import _editor
+
+        self.ue.write_text('{"FileVersion":3}')
+        (self.root / "Source").mkdir()
+        (self.root / "Source/FlightEditor.Target.cs").touch()
+        with patch("playrelay.projects.launch._executable", side_effect=lambda path: path):
+            _, command = _editor(detect(self.ue), self.root, False)
+        self.assertIn("-WaitMutex", command)
+
+    def test_explicit_audio_and_first_person_do_not_install_a_second_controller(self):
+        from argparse import Namespace
+
+        from playrelay.projects import detect
+        from playrelay.projects.launch import plan
+        from playrelay.wire import RelayError
+
+        self.ue.write_text('{"FileVersion":3}')
+        opts = Namespace(
+            runtime=self.root, no_build=True, render=True, window=False, audio=True, first_person=True
+        )
+        with patch("playrelay.projects.launch._executable", side_effect=lambda path: path):
+            flags = plan(detect(self.ue), {"mode": "extension"}, opts, "adapter.json").game
+            self.assertNotIn("-PlayRelayAuto", flags)
+            self.assertIn("-PlayRelayFirstPerson", flags)
+            self.assertIn("-PlayRelayAudio", flags)
+            self.assertIn("-RenderOffscreen", flags)
+            self.assertNotIn("-nosound", flags)
+            opts.audio = False
+            ordinary = plan(detect(self.ue), {"mode": "auto"}, opts, "adapter.json").game
+            self.assertIn("-nosound", ordinary)
+            self.assertNotIn("-PlayRelayAudio", ordinary)
+            self.godot.write_text("config_version=5\n")
+            opts.render = opts.no_build = False
+            with self.assertRaises(RelayError):
+                plan(detect(self.godot), {"mode": "auto"}, opts, "adapter.json")

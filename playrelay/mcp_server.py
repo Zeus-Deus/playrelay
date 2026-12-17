@@ -10,7 +10,8 @@ from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 
 from playrelay.client import Client, RelayError
-from playrelay.managed import LIFECYCLE, ManagedPlayer
+from playrelay.managed import LIFECYCLE, ManagedPlayer, valid_options
+from playrelay.version import RELEASE
 from protocol.operations import denial, tools_for
 
 
@@ -20,7 +21,7 @@ def serve(client: Client | ManagedPlayer) -> None:
     if role == "human":
         raise RelayError("forbidden", "The human seat is not available over MCP")
 
-    server = Server("PlayRelay")
+    server = Server("PlayRelay", version=RELEASE)
     catalog = {"relay_" + op: spec for op, spec in tools_for(role).items()}
     if isinstance(client, ManagedPlayer):
         catalog.update({"relay_" + op: {"name": op, **spec} for op, spec in LIFECYCLE.items()})
@@ -77,7 +78,7 @@ def serve(client: Client | ManagedPlayer) -> None:
         if name not in catalog:
             return refusal(RelayError("forbidden", "Tool not available"))
         op = catalog[name]["name"]
-        if op in LIFECYCLE and arguments:
+        if op in LIFECYCLE and not valid_options(op, arguments):
             return refusal(RelayError("invalid_arguments"))
         if op not in LIFECYCLE and (code := denial(role, op, arguments)):
             return refusal(RelayError(code, "Check tool arguments"))

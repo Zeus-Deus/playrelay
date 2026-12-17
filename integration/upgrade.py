@@ -68,7 +68,7 @@ async def exercise(opts):
             root / "tests/fixtures" / opts.engine / ("Latch" if opts.engine == "unreal" else ""), game
         )
         original = await command("init", game, cwd=opts.previous.resolve())
-        require(original["version"] == 1, "expected a legacy installation")
+        require(original["version"] in (1, 2), "expected a prior installation")
         meta = game / ".playrelay/project.json"
         descriptor = game / original["descriptor"]
         before = descriptor.read_bytes()

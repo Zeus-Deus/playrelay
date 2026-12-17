@@ -50,4 +50,6 @@ class Client:
             raise RelayError("timeout", "No reply; check the current state before retrying.") from None
         except OSError:
             raise RelayError("unavailable", "Cannot reach the local broker.") from None
+        if not response:
+            raise RelayError("unavailable", "Broker closed the connection without a reply.")
         return result(decode(response))

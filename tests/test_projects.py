@@ -64,6 +64,23 @@ class Projects(unittest.TestCase):
         self.cli("init", self.root, "--upgrade", error="custom_binding")
         self.assertFalse((self.root / "Plugins").exists())
 
+    def test_stop_can_close_socket_just_before_removing_ticket(self):
+        from playrelay.projects.run import _wait
+        from playrelay.wire import RelayError
+
+        game, client = Mock(), Mock()
+        game.poll.return_value = None
+        ticket = self.root / "adapter.json"
+        ticket.touch()
+        client.call.side_effect = RelayError("unavailable")
+        with patch("time.sleep", side_effect=lambda _: ticket.unlink()):
+            _wait(game, client, ticket, False)
+        client.call.assert_called_once_with("observe")
+        ticket.touch()
+        with patch("time.sleep"), self.assertRaisesRegex(RelayError, "disconnected"):
+            _wait(game, client, ticket, False)
+        self.assertEqual(client.call.call_count, 2)
+
     def test_running_launcher_allows_short_reattachment_but_not_endless_loss(self):
         from playrelay.projects.run import _wait
         from playrelay.wire import RelayError

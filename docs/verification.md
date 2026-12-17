@@ -4,7 +4,7 @@ These are local results on Linux x86-64, not hosted CI results. Run the [build s
 
 ## Managed project upgrades · 0.3
 
-With the MCP test dependencies installed, set `PREVIOUS` to a separate, reviewed checkout of `v0.2.0`. Each command creates a disposable game using **that release's installer**, not a fabricated old lock. Run from the current checkout:
+With the MCP test dependencies installed, set `PREVIOUS` to a separate, reviewed checkout of `v0.2.0` (legacy) or `v0.3.0` (managed). Each command creates a disposable game using **that release's installer**, not a fabricated old lock. Run from the current checkout:
 
 ```sh
 python -B -m integration.upgrade --previous "$PREVIOUS" --engine godot --runtime "$GODOT"

@@ -145,6 +145,14 @@ def _wait(game, client, ticket, stdio):
             except RelayError as exc:
                 if not ticket.exists() or game.poll() == 0:
                     return
+                if exc.code == "unavailable":
+                    # The broker closes sockets before unlinking its tickets. Wait
+                    # only for teardown evidence, never resend the request.
+                    for _ in range(20):
+                        time.sleep(0.05)
+                        if not ticket.exists() or game.poll() == 0:
+                            return
+                    raise RelayError("disconnected", "Game or broker disconnected.") from exc
                 # Travel or a new possession can replace the adapter without replacing the game.
                 now = time.monotonic()
                 if missing_since is None:

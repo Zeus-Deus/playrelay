@@ -6,6 +6,25 @@ from tempfile import TemporaryDirectory
 
 
 class Wire(unittest.TestCase):
+    def test_socket_eof_is_transport_loss_not_a_malformed_message(self):
+        from unittest.mock import patch
+
+        from playrelay.client import Client, RelayError
+
+        with (
+            patch("playrelay.client._load", return_value={"role": "player", "port": 1, "token": ""}),
+            patch("socket.create_connection") as create,
+        ):
+            client = Client(Path("unused"))
+            reader = create.return_value.__enter__.return_value.makefile.return_value.__enter__.return_value
+            reader.readline.side_effect = [b"", b"broken"]
+            with self.assertRaises(RelayError) as eof:
+                client.call("observe")
+            self.assertEqual(eof.exception.code, "unavailable")
+            with self.assertRaises(RelayError) as malformed:
+                client.call("observe")
+            self.assertEqual(malformed.exception.code, "invalid_frame")
+
     def test_strict_single_object_frames(self):
         self.assertIsNotNone(importlib.util.find_spec("playrelay.wire"), "No wire codec")
         from playrelay.wire import RelayError, decode, encode

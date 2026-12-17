@@ -54,6 +54,14 @@ class BrokerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(request["args"], {})
         writer.write(encode({"v": 1, "id": request["id"], "result": {"lease": "new"}}))
         self.assertEqual((await pending)[0]["result"]["lease"], "new")
+        for op, args in (("input", {"lease": "new", "keys": []}), ("release", {"lease": "new"})):
+            rejected, _, _ = await self.send("human", op, {**args, "attachment": "old"})
+            self.assertEqual(rejected["error"]["code"], "stale_attachment")
+            pending = asyncio.create_task(self.send("human", op, {**args, "attachment": generation}))
+            request = decode(await asyncio.wait_for(reader.readline(), 2))
+            self.assertEqual(request["args"], args)
+            writer.write(encode({"v": 1, "id": request["id"], "result": {}}))
+            self.assertEqual((await pending)[0]["result"], {})
 
     async def test_authenticated_round_trip_assigns_role_and_never_forwards_ticket(self):
         with self.assertRaises(RelayError) as caught:

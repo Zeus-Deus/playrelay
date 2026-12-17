@@ -12,6 +12,7 @@ from pathlib import Path
 from threading import Event, Lock, RLock, Thread
 from typing import TYPE_CHECKING
 
+from playrelay.client import pcm_packet
 from protocol.operations import MAX_CURSOR
 
 if TYPE_CHECKING:
@@ -26,6 +27,8 @@ _ASSETS = {
 _KEYS = {"up", "down", "left", "right", "interact", "menu", "restart"}
 _AXES = {"dx": (-2048, 2048), "dy": (-2048, 2048), "aux": (0, 65535)}
 _FIELDS = {"/takeover": {"seq"}, "/release": {"seq", "grant"}, "/input": {"seq", "grant", "keys"}}
+_FRAME_MS = 1500
+_VIDEO_GRACE = 20
 
 
 def public_state(state):
@@ -74,6 +77,9 @@ class _Server(ThreadingHTTPServer):
         self.grant = None
         self.seq = 0
         self.deadline = 0
+        self.video_deadline = 0
+        self.delivered: dict[int, float] = {}
+        self.latest = -1
         self.stopped = Event()
 
     def run(self, ready):
@@ -102,20 +108,25 @@ class _Server(ThreadingHTTPServer):
         self.lease = self.grant = None
         if lease is not None:
             try:
-                self.client.call("release", lease=lease)
+                guard = {"attachment": self.attachment} if self.attachment else {}
+                self.client.call("release", lease=lease, **guard)
             except Exception as error:
                 self.failure(error)
                 # The engine also expires held keys when the link is down.
                 return False
         return True
 
-    def failure(self, error):
+    def failure(self, error, epoch=None):
         code = getattr(error, "code", None)
-        if code in ("no_game", "disconnected", "unauthorized", "unavailable"):
-            with self.lock:
+        with self.lock:
+            if epoch is not None and epoch != self.epoch:
+                return 409
+            if code in ("no_game", "disconnected", "unauthorized", "unavailable", "stale_attachment"):
                 # Never send even a release to a replacement game or broker.
                 self.lease = self.grant = None
                 self.reset()
+                if code == "stale_attachment":
+                    return 409
                 if code in ("unauthorized", "unavailable"):
                     self.session = None
                     return 403
@@ -125,6 +136,8 @@ class _Server(ThreadingHTTPServer):
         # A browser session belongs to this broker, a grant to one game.
         with self.lock:
             self.epoch += 1
+            self.latest = -1
+            self.delivered.clear()
             self.features = None
             self.drop()
 
@@ -140,20 +153,21 @@ class _Server(ThreadingHTTPServer):
             if not isinstance(capabilities, list) or not all(isinstance(c, str) for c in capabilities):
                 raise ValueError
             features = allowed.intersection(capabilities)
+            if self.discover and not (isinstance(attachment, str) and attachment):
+                features.discard("takeover")
         except Exception as error:
-            status = self.failure(error)
-            if self.features is not None:
-                self.reset()
-            return status, None
+            with self.lock:
+                status = self.failure(error, epoch)
+                if self.epoch == epoch and self.features is not None:
+                    self.reset()
+                return status, None
         with self.lock:
             if epoch != self.epoch:
                 return 409, None
             if self.features is not None and (features != self.features or self.attachment != attachment):
-                self.epoch += 1
                 if self.attachment != attachment:
                     self.lease = self.grant = None
-                else:
-                    self.drop()
+                self.reset()
             self.attachment = attachment
             self.features = features
             return 200, {"capabilities": sorted(features), "epoch": self.epoch}
@@ -163,7 +177,10 @@ class _Server(ThreadingHTTPServer):
             return 403, None
         seq = data.get("seq")
         keys = data.get("keys", [])
-        optional = {"/input": _AXES.keys(), "/takeover": {"epoch"}}.get(path, set())
+        optional = {"/input": _AXES.keys() | {"presented"}, "/takeover": {"epoch", "presented"}}.get(
+            path, set()
+        )
+        presented = data.get("presented")
         axes = {k: data[k] for k in _AXES if k in data}
         if (
             data.keys() - optional != _FIELDS[path]
@@ -171,6 +188,7 @@ class _Server(ThreadingHTTPServer):
             or not 1 <= seq <= MAX_CURSOR
             or any(type(v) is not int or not _AXES[k][0] <= v <= _AXES[k][1] for k, v in axes.items())
             or ("epoch" in data and type(data["epoch"]) is not int)
+            or ("presented" in data and type(presented) is not int)
             or not isinstance(keys, list)
             or not all(isinstance(k, str) and k in _KEYS for k in keys)
             or len(set(keys)) != len(keys)
@@ -192,41 +210,34 @@ class _Server(ThreadingHTTPServer):
                     return 409, None
             if axes and "first_person" not in (self.features or ()):
                 return 409, None
+            if self.discover and path != "/release":
+                # Only a recent picture acknowledged by this page permits movement.
+                # A neutral heartbeat must neither require nor renew a picture.
+                fresh_until = self.delivered.get(presented, 0)
+                if fresh_until > time.monotonic():
+                    self.video_deadline = fresh_until + _VIDEO_GRACE
+                elif path == "/takeover" or keys or any(axes.values()):
+                    return 412, None
+                else:
+                    self.delivered.clear()
             self.seq = seq
             if path == "/release":
                 return (200 if self.drop() else 503), None
             try:
+                guard = {"attachment": self.attachment} if self.attachment else {}
                 if path == "/takeover":
-                    guard = {"attachment": self.attachment} if self.attachment else {}
                     self.lease = self.client.call("takeover", **guard)["lease"]
                     self.grant = secrets.token_urlsafe(32)
                 else:
-                    self.client.call("input", lease=self.lease, keys=keys, **axes)
+                    self.client.call("input", lease=self.lease, keys=keys, **axes, **guard)
             except Exception as error:
                 status = self.failure(error)
                 self.drop()
                 return status, None
             self.deadline = time.monotonic() + 4
+            if self.discover:
+                self.deadline = min(self.deadline, self.video_deadline)
             return 200, {"grant": self.grant} if path == "/takeover" else None
-
-
-def _pcm_packet(packet, after):
-    number, rate, channels, pcm = (packet[k] for k in ("number", "rate", "channels", "pcm"))
-    if (
-        type(number) is not int
-        or not after < number <= MAX_CURSOR
-        or type(rate) is not int
-        or not 8000 <= rate <= 96000
-        or type(channels) is not int
-        or channels != 2
-        or not isinstance(pcm, str)
-        or not 0 < len(pcm) <= 64_000  # 12,000 stereo s16 frames in base64
-    ):
-        raise ValueError
-    raw = base64.b64decode(pcm, validate=True)
-    if not raw or len(raw) % 4:
-        raise ValueError
-    return number, rate, raw
 
 
 def _unique_fields(pairs):
@@ -263,7 +274,7 @@ class _Handler(BaseHTTPRequestHandler):
     def do_OPTIONS(self):
         self.reply(405)
 
-    def reply(self, status, data=None, *, number=None, mime=None, rate=None):
+    def reply(self, status, data=None, *, number=None, mime=None, rate=None, age_ms=0):
         self.send_response(status)
         if rate is not None:
             body = data
@@ -277,6 +288,7 @@ class _Handler(BaseHTTPRequestHandler):
             body = data
             self.send_header("Content-Type", "image/jpeg")
             self.send_header("X-Frame-Number", str(number))
+            self.send_header("X-Frame-Age-Ms", str(age_ms))
         else:
             body = b"" if status == 204 else json.dumps(data or {}).encode()
             self.send_header("Content-Type", "application/json")
@@ -361,14 +373,18 @@ class _Handler(BaseHTTPRequestHandler):
                 return self.reply(400)
             epoch = server.epoch
             try:
-                state = public_state(server.client.call("observe"))
+                snapshot = server.client.call("observe")
+                state = public_state(snapshot)
                 public = {
                     "driver": state["driver"],
                     "objective": state["objective"],
                     "menu": state["ui"]["menu"],
                 }
+                tick = snapshot.get("tick")
+                if type(tick) is int and 0 <= tick <= MAX_CURSOR:
+                    public["tick"] = tick
             except Exception as error:
-                return self.reply(server.failure(error))
+                return self.reply(server.failure(error, epoch))
             if epoch != server.epoch:
                 return self.reply(409)
             return self.reply(200, public)
@@ -391,20 +407,21 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             try:
                 packet = server.client.call("audio", after=after)
-                number, rate, raw = _pcm_packet(packet, after)
+                number, rate, raw = pcm_packet(packet, after)
             finally:
                 # A reader may submit the next cursor as soon as the reply arrives.
                 server.audio_lock.release()
         except Exception as error:
             code = getattr(error, "code", None)
             status = {"not_ready": 202, "unsupported": 501, "busy": 429}.get(code)
-            return self.reply(status or server.failure(error))
+            return self.reply(status or server.failure(error, epoch))
         if epoch != server.epoch:
             return self.reply(409)
         return self.reply(200, raw, number=number, rate=rate)
 
     def frame(self, data):
-        epoch = self.server.epoch
+        server = self.server
+        epoch = server.epoch
         after = data.get("after", -1)
         if (
             data.keys() - {"after", "epoch"}
@@ -413,29 +430,57 @@ class _Handler(BaseHTTPRequestHandler):
             or type(data.get("epoch", epoch)) is not int
         ):
             return self.reply(400)
-        if data.get("epoch", epoch) != epoch:
+        if data.get("epoch", epoch) != epoch or (server.discover and "epoch" not in data):
             return self.reply(409)
+        started = time.monotonic()
         try:
-            frame = self.server.client.call("frame")
+            frame = server.client.call("frame")
             number = frame["number"]
+            age = frame.get("age_ms", 0)
+            if type(age) is not int or age < 0:
+                raise ValueError
             if type(number) is not int or not 0 <= number <= MAX_CURSOR:
                 raise ValueError
-            if number > after:
+            if number > after and age < _FRAME_MS:
                 image = base64.b64decode(frame["jpeg"], validate=True)
                 if not image.startswith(b"\xff\xd8") or not image.endswith(b"\xff\xd9"):
                     raise ValueError
         except Exception as error:
-            status = {"not_ready": 202, "unsupported": 501}.get(getattr(error, "code", None))
-            if not status:
-                status = self.server.failure(error)
-            if self.server.grant:
-                self.server.reset()
+            with server.lock:
+                if epoch != server.epoch:
+                    status = 409
+                else:
+                    server.delivered.clear()
+                    status = {"not_ready": 202, "unsupported": 501}.get(getattr(error, "code", None))
+                    status = status or server.failure(error, epoch)
+                    if server.discover and status == 503:
+                        status = 409 if epoch != server.epoch else 202
             return self.reply(status)
-        if epoch != self.server.epoch:
-            return self.reply(409)
-        if number < after:
-            self.server.reset()
-            return self.reply(409)
-        if number == after:
-            return self.reply(204)
-        self.reply(200, image, number=number)
+        # A replacement may publish a higher frame number between health polls.
+        # Recheck the broker identity before reopening the video gate.
+        if server.discover and not server.delivered and server.grant and number != after:
+            status, _ = server.describe()
+            if status != 200:
+                return self.reply(status)
+        with server.lock:
+            if epoch != server.epoch:
+                status = 409
+            elif number < after:
+                server.reset()
+                status = 409
+            elif age >= _FRAME_MS or time.monotonic() - started >= (_FRAME_MS - age) / 1000:
+                server.delivered.clear()
+                status = 202
+            elif number == after or (server.discover and number <= server.latest):
+                status = 204
+            else:
+                # Bound overlap between video polling and acknowledgments. Re-reading
+                # a cached JPEG never advances its presentation deadline.
+                server.latest = number
+                if len(server.delivered) >= 64:
+                    del server.delivered[next(iter(server.delivered))]
+                server.delivered[number] = started + (_FRAME_MS - age) / 1000
+                status = 200
+        if status != 200:
+            return self.reply(status)
+        self.reply(200, image, number=number, age_ms=age)

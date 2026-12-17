@@ -7,19 +7,144 @@ from dataclasses import dataclass, field
 
 from playrelay import contracts
 from playrelay.wire import RelayError
-from protocol.operations import denial
+from protocol.operations import MAX_CURSOR, denial
 
 
 def _visible(view):
     return contracts.offered(view, "entities")
 
 
-def _distance(start, entity):
+def _fresh(sample, tick=0, seq=0):
+    for key, minimum in (("tick", tick), ("seq", seq)):
+        value = sample.get(key)
+        if type(value) is not int or not minimum <= value <= MAX_CURSOR:
+            raise RelayError("invalid_response")
+
+
+def _position(item):
+    if not isinstance(item, dict):
+        return {}
+    point = {axis: item[axis] for axis in ("x", "y", "z") if type(item.get(axis)) in (int, float)}
     try:
-        axes = ("x", "y", "z") if "z" in start and "z" in entity else ("x", "y")
-        return math.hypot(*(entity[k] - start[k] for k in axes))
-    except (KeyError, TypeError, OverflowError):
-        return math.inf
+        if "x" in point and "y" in point and all(map(math.isfinite, point.values())):
+            return point
+    except OverflowError:
+        pass
+    return {}
+
+
+def _offset(start, end):
+    axes = ("x", "y", "z") if "z" in start and "z" in end else ("x", "y")
+    try:
+        delta = {axis: end[axis] - start[axis] for axis in axes}
+        if math.isfinite(math.hypot(*delta.values())):
+            return delta
+    except (KeyError, OverflowError):
+        pass
+    return None
+
+
+def _distance(start, entity):
+    offset = _offset(_position(start), _position(entity))
+    return math.hypot(*offset.values()) if offset else math.inf
+
+
+def _available(item):
+    return item.get("available", True) is True and item.get("blocked", False) is False
+
+
+def _offers(item, action):
+    if "affordances" not in item:
+        return True
+    names = item["affordances"]
+    return isinstance(names, list) and action in names
+
+
+def _candidates(legal, kind, item):
+    if not _available(item):
+        return []
+    names = []
+    for name, spec in legal.items():
+        if spec.get("target") is False or not _offers(item, name):
+            continue
+        legacy = "entity" if spec.get("target") or name in ("approach", "interact") else None
+        if spec.get("target_kind", legacy) != kind:
+            continue
+        if kind == "route" and item.get("action", name) != name:
+            continue
+        if name == "approach" and item.get("in_range") is True:
+            continue
+        if name == "interact" and item.get("in_range") is not True:
+            continue
+        names.append(name)
+        if len(names) == 32:
+            break
+    return names
+
+
+class _Survey:
+    """Only explicit spatial surveys advance this baseline, never background planning."""
+
+    def __init__(self):
+        self.tick = None
+        self.origin = {}
+        self.previous = set()
+        self.history = {}
+
+    def sample(self, view, legal, entities, routes):
+        tick = view["tick"]
+        origin = _position(view.get("self"))
+        groups = {"entity": entities, "route": routes}
+        lost = [
+            {"target_kind": kind, "id": name, "last_seen": self.tick}
+            for kind, name in sorted(self.previous)
+            if name not in groups[kind]
+        ]
+        advanced = self.tick is not None and tick > self.tick
+        targets = []
+        current = set()
+        for kind, items in groups.items():
+            for name, item in items.items():
+                if len(targets) == 256:
+                    break
+                key = (kind, name)
+                current.add(key)
+                last, position = self.history.pop(key, (None, {}))
+                point = _position(item)
+                offset = _offset(origin, point)
+                visible = key in self.previous
+                distance = math.hypot(*offset.values()) if offset else None
+                prior = _offset(self.origin, position) if advanced and visible else None
+                change = None
+                if offset and prior and offset.keys() == prior.keys():
+                    change = distance - math.hypot(*prior.values())
+                targets.append(
+                    {
+                        "id": name,
+                        "target_kind": kind,
+                        "visibility": "visible" if visible else ("new" if last is None else "returned"),
+                        "last_seen": last,
+                        "available": _available(item),
+                        "in_range": item["in_range"] if type(item.get("in_range")) is bool else None,
+                        "offset": offset,
+                        "distance": distance,
+                        "distance_delta": change,
+                        "delta": _offset(position, point) if advanced and visible else None,
+                        "actions": _candidates(legal, kind, item),
+                    }
+                )
+                self.history[key] = tick, point
+        while len(self.history) > 256:
+            del self.history[next(iter(self.history))]
+        result = {
+            "since": self.tick,
+            "self_delta": _offset(self.origin, origin) if advanced else None,
+            "targets": targets,
+            "omitted": len(entities) + len(routes) - len(targets),
+            "lost": lost,
+        }
+        self.tick, self.origin, self.previous = tick, origin, current
+        return result
 
 
 @dataclass
@@ -37,6 +162,7 @@ class _Plan:
     base: int = 0
     changed: asyncio.Event = field(default_factory=asyncio.Event)
     visited: list = field(default_factory=list)
+    legs: set = field(default_factory=set)
     ended: asyncio.Event = field(default_factory=asyncio.Event)
 
     def finish(self, state, reason=""):
@@ -89,6 +215,10 @@ class _Plan:
     def pursuing(self):
         return self.explore is not None and "target" in self.explore
 
+    @property
+    def roaming(self):
+        return self.explore is not None and not self.pursuing and "route_action" in self.explore
+
     def decide(self, view):
         options = self.explore
         goal = options["target"]
@@ -96,11 +226,7 @@ class _Plan:
             self.finish("done", "target_used")
             return
         entities = _visible(view)
-        visible = {
-            k: v
-            for k, v in entities.items()
-            if v.get("available", True) is True and v.get("blocked", False) is False
-        }
+        visible = {k: v for k, v in entities.items() if _available(v)}
         if view.get("goal"):
             raise RelayError("goal_busy")
         if goal in visible and visible[goal].get("in_range") is True:
@@ -119,7 +245,7 @@ class _Plan:
                         key not in options.get("via", ()) or item.get("in_range") is True
                     ):
                         continue
-                    if item.get("available", True) is not True or item.get("blocked", False) is not False:
+                    if not _available(item):
                         continue
                     if (
                         kind == "route"
@@ -141,10 +267,56 @@ class _Plan:
             {"action": action, "target": target, "decision": reason, "observed": view["tick"]}
         )
 
+    def _schedule(self, view, action, name, decision):
+        step = {"action": action, "target": name}
+        if self.roaming:
+            step.update(decision=decision, observed=view["tick"])
+        self.steps.append(step)
+
+    def visit(self, view, name, item):
+        self.visited.append(name)
+        self.legs.clear()
+        if name in self.explore.get("interact", ()) and _offers(item, "interact"):
+            self._schedule(view, "interact", name, "interact")
+
+    def confirm_route(self, view, confirmed):
+        start = _position(view.get("self"))
+        end = _position(confirmed.get("self"))
+        movement = _offset(start, end)
+        leg = (tuple(start.values()), tuple(end.values()))
+        if not movement or not any(movement.values()) or leg in self.legs:
+            raise RelayError("no_progress")
+        self.legs.add(leg)
+
+    def _route(self, view):
+        options = self.explore
+        if not self.roaming or ("targets" in options and set(options["targets"]) <= set(self.visited)):
+            return self.finish("done", "exhausted")
+        used = {s["target"] for s in self.steps if s["decision"] == "route"}
+        action = options["route_action"]
+        routes = contracts.offered(view, "routes")
+        choices = [
+            (_distance(view.get("self"), item), name)
+            for name, item in routes.items()
+            if name not in used
+            and _available(item)
+            and _offers(item, action)
+            and item.get("action", action) == action
+        ]
+        if not choices:
+            return self.finish("done", "exhausted")
+        if len(used) >= options["route_limit"]:
+            return self.finish("done", "route_limit")
+        if not _position(view.get("self")):
+            raise RelayError("invalid_response")
+        self._schedule(view, action, min(choices)[1], "route")
+
     def choose(self, view):
         options = self.explore
-        if not options or len(self.visited) >= options["limit"]:
-            return False
+        if len(self.visited) >= options["limit"]:
+            return self.finish("done", "limit")
+        if view.get("goal"):
+            raise RelayError("goal_busy")
         start = view.get("self", {})
         targets = _visible(view)
         candidates = [
@@ -152,21 +324,18 @@ class _Plan:
             for k in targets
             if k not in self.visited
             and k in options.get("targets", targets)
-            and targets[k].get("available", True) is True
-            and targets[k].get("blocked", False) is False
+            and _available(targets[k])
+            and (targets[k].get("in_range") is True or _offers(targets[k], "approach"))
         ]
         if not candidates:
-            return False
+            return self._route(view)
         name = min(
             candidates, key=lambda k: (not targets[k].get("in_range"), _distance(start, targets[k]), k)
         )
         if targets[name].get("in_range") is True:
-            self.visited.append(name)
+            self.visit(view, name, targets[name])
         else:
-            self.steps.append({"action": "approach", "target": name})
-        if name in options.get("interact", ()):
-            self.steps.append({"action": "interact", "target": name})
-        return True
+            self._schedule(view, "approach", name, "visit")
 
 
 class Director:
@@ -176,6 +345,7 @@ class Director:
         self._workers = set()
         self._lock = asyncio.Lock()
         self._seen = {}
+        self._survey = _Survey()
         self._generation = None
         self._closed = False
 
@@ -183,6 +353,7 @@ class Director:
         if self._active:
             self._active.finish("cancelled", reason)
         self._seen.clear()
+        self._survey = _Survey()
         self._generation = None
 
     def executing(self):
@@ -199,9 +370,15 @@ class Director:
         return await self.request("player", op, args)
 
     def _remember(self, view):
-        lease = view.get("lease")
-        if lease != self._generation:
+        lease = view.get("lease") if view.get("driver") == "agent" else None
+        tick = view.get("tick")
+        if (
+            not lease
+            or lease != self._generation
+            or (self._survey.tick is not None and type(tick) is int and tick < self._survey.tick)
+        ):
             self._seen.clear()
+            self._survey = _Survey()
             self._generation = lease
         if lease and isinstance(view.get("entities"), list) and "tick" in view:
             try:
@@ -258,12 +435,15 @@ class Director:
         if op == "discover":
             info = await self._player("describe")
             view = await self._player("observe")
+            if args.get("detail") == "spatial":
+                _fresh(view)
             self._remember(view)
             visible = _visible(view)
-            contracts.actions(info)
-            return {
+            legal = contracts.actions(info)
+            routes = contracts.offered(view, "routes")
+            result = {
                 "actions": info["actions"],
-                "routes": list(contracts.offered(view, "routes").values()),
+                "routes": list(routes.values()),
                 "surroundings": view.get("surroundings", {}),
                 "obstacles": view.get("obstacles", []),
                 "focus": view.get("focus"),
@@ -276,6 +456,9 @@ class Director:
                     {"id": k, "last_seen": v} for k, v in self._seen.items() if k not in visible
                 ],
             }
+            if args.get("detail") == "spatial":
+                result["spatial"] = self._survey.sample(view, legal, visible, routes)
+            return result
         if op not in ("act", "cancel", "explore", "plan", "pursue"):
             result = await self.request(role, op, args)
             if op == "observe" and role == "player":
@@ -323,8 +506,10 @@ class Director:
                 args if op in ("explore", "pursue") else None,
                 legal,
             )
+            if plan.roaming:
+                _fresh(view)
             self._active = plan
-            worker = asyncio.create_task(self._run(plan))
+            worker = asyncio.create_task(self._run(plan, view.get("tick"), view.get("seq")))
             self._workers.add(worker)
             worker.add_done_callback(self._workers.discard)
             return plan.report()
@@ -336,10 +521,11 @@ class Director:
             contracts.validate_step(legal, step)
         if "target" in args:
             contracts.pursuit(legal, args)
-        elif "limit" in args and (
-            "approach" not in legal or (args.get("interact") and "interact" not in legal)
-        ):
-            raise RelayError("unsupported")
+        elif "limit" in args:
+            if args.get("route_action") == "interact":
+                raise RelayError("invalid_contract")
+            options = {**args, "use": "interact"} if args.get("interact") else args
+            contracts.pursuit(legal, options)
         return legal
 
     async def _completion(self, plan, step, receipt, until):
@@ -378,6 +564,8 @@ class Director:
                 return
             budget = plan.legal[step["action"]].get("max_ticks")
             for event in batch["events"]:
+                if plan.roaming:
+                    _fresh(event, tick=receipt["tick"] if event["seq"] > receipt["seq"] else 0)
                 if event["seq"] != cursor + 1:
                     raise RelayError("history_lost")
                 cursor = event["seq"]
@@ -411,16 +599,58 @@ class Director:
                         raise RelayError(detail)
                     raise RelayError(kind)
                 target = event.get("target") or event.get("data", {}).get("target")
-                strict = "completion" in plan.legal[step["action"]]
+                strict = plan.roaming or "completion" in plan.legal[step["action"]]
                 if kind != until or ("target" in step and (strict or target) and target != step["target"]):
                     continue
                 step["finished"] = event["tick"]
-                return
+                return cursor
             if budget and batch.get("tick", 0) - receipt["tick"] > budget:
                 raise RelayError("step_timeout")
         return
 
-    async def _run(self, plan):
+    async def _outcome(self, plan, step, view, receipt, until):
+        if receipt.get("kind") in contracts.FAILURES:
+            raise RelayError(receipt["kind"])
+        if plan.roaming:
+            _fresh(receipt, view["tick"], view["seq"])
+            if until and receipt.get("kind") == until and receipt["seq"] == view["seq"]:
+                raise RelayError("invalid_response")
+        completed_seq = receipt.get("seq")
+        spec = plan.legal[step["action"]]
+        # Autonomous traversal requires a journal event, not just an act receipt.
+        if until and (
+            plan.roaming
+            or receipt.get("kind") != until
+            or ("completion" in spec and "target" in step and receipt.get("target") != step["target"])
+        ):
+            completed_seq = await self._completion(plan, step, receipt, until)
+        else:
+            step["finished"] = receipt["tick"]
+        if plan.ended.is_set() or (step["action"] != "approach" and not plan.roaming):
+            return None
+
+        if plan.roaming and contracts.actions(await self._player("describe")) != plan.legal:
+            raise RelayError("contract_changed")
+        confirmed = await self._view(plan.lease)
+        if plan.ended.is_set():
+            return None
+        if plan.roaming:
+            _fresh(confirmed, step["finished"], max(receipt["seq"], completed_seq))
+        if confirmed.get("goal"):
+            raise RelayError("arrival_unconfirmed")
+        if plan.roaming and step["decision"] == "route":
+            plan.confirm_route(view, confirmed)
+        if step["action"] == "approach":
+            arrival = _visible(confirmed).get(step["target"], {})
+            if arrival.get("in_range") is not True or not _available(arrival):
+                raise RelayError("arrival_unconfirmed")
+            if plan.pursuing:
+                plan.visited.append(step["target"])
+            elif plan.explore:
+                plan.visit(confirmed, step["target"], arrival)
+        return confirmed
+
+    async def _run(self, plan, initial_tick, initial_seq):
         try:
             confirmed = None
             while not plan.ended.is_set():
@@ -432,24 +662,22 @@ class Director:
                         return
                     view = confirmed or await self._view(plan.lease)
                     confirmed = None
+                    if plan.roaming:
+                        _fresh(view, initial_tick, initial_seq)
                     if plan.pursuing:
                         plan.decide(view)
-                        if plan.ended.is_set():
-                            return
-                    while plan.completed == plan.total:
-                        if not plan.choose(view):
-                            plan.finish(
-                                "done",
-                                "limit" if len(plan.visited) == plan.explore["limit"] else "exhausted",
-                            )
-                            return
+                    elif plan.explore:
+                        while plan.completed == plan.total and not plan.ended.is_set():
+                            plan.choose(view)
+                    if plan.ended.is_set():
+                        return
                     index = plan.completed - plan.base
                     step = plan.steps[index]
                     action = step["action"]
                     spec = contracts.validate_step(plan.legal, step)
                     contracts.authorize(spec, step, view)
                     until = spec.get("completion", "arrived" if action == "approach" else step.get("until"))
-                    if "until" in step or "completion" in spec:
+                    if "until" in step or "completion" in spec or plan.roaming:
                         step["before_seq"] = view["seq"]
                     if plan.ended.is_set():
                         return
@@ -458,35 +686,9 @@ class Director:
                     step["started"] = receipt["tick"]
                     if plan.completed:
                         step["gap_ticks"] = step["started"] - plan.steps[index - 1]["finished"]
-                if receipt.get("kind") in contracts.FAILURES:
-                    raise RelayError(receipt["kind"])
-                if until and (
-                    receipt.get("kind") != until
-                    or (
-                        "completion" in spec
-                        and "target" in step
-                        and receipt.get("target") != step["target"]
-                    )
-                ):
-                    await self._completion(plan, step, receipt, until)
-                else:
-                    step["finished"] = receipt["tick"]
+                confirmed = await self._outcome(plan, step, view, receipt, until)
                 if plan.ended.is_set():
                     return
-                if action == "approach":
-                    confirmed = await self._view(plan.lease)
-                    arrival = _visible(confirmed).get(step["target"], {})
-                    if (
-                        confirmed.get("goal")
-                        or arrival.get("in_range") is not True
-                        or arrival.get("available", True) is not True
-                        or arrival.get("blocked", False) is not False
-                    ):
-                        raise RelayError("arrival_unconfirmed")
-                if plan.ended.is_set():
-                    return
-                if plan.explore and action == "approach":
-                    plan.visited.append(step["target"])
                 plan.advance()
         except Exception as exc:
             reason = exc.code if isinstance(exc, RelayError) else "invalid_response"

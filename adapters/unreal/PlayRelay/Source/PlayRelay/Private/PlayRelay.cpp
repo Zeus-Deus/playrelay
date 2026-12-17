@@ -119,6 +119,8 @@ public:
         ClearInput();
         Lease = FGuid::NewGuid().ToString(EGuidFormats::Digits);
         Driver = Next;
+        if (Video)
+            Video->SetHuman(Driver == EDriver::Remote);
         Events.Append(Tick, {TEXT("handoff"), DriverName(), {}, {}});
     }
 

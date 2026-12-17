@@ -62,7 +62,7 @@ def preview(browser, role="human", **options):
 
 
 @contextmanager
-def attach(ticket, number, caps=("frame", "takeover")):
+def attach(ticket, number, caps=("frame", "takeover"), *, freeze=None):
     image = io.BytesIO()
     Image.new("RGB", (640, 360), "#285960").save(image, format="JPEG")
     jpeg = base64.b64encode(image.getvalue()).decode()
@@ -74,7 +74,8 @@ def attach(ticket, number, caps=("frame", "takeover")):
         driver = "agent"
         while not stop.is_set():
             number += 1
-            sock.sendall(encode({"v": 1, "frame": {"number": number, "jpeg": jpeg}}))
+            if freeze is None or not freeze.is_set():
+                sock.sendall(encode({"v": 1, "frame": {"number": number, "jpeg": jpeg}}))
             end = time.monotonic() + 0.06
             while select.select([sock], [], [], max(0, end - time.monotonic()))[0]:
                 request = decode(stream.readline())
@@ -83,7 +84,12 @@ def attach(ticket, number, caps=("frame", "takeover")):
                 if op == "describe":
                     answer = {"capabilities": list(caps)}
                 elif op == "observe":
-                    answer = {"driver": driver, "objective": "Explore", "ui": {"menu": False}}
+                    answer = {
+                        "tick": number,
+                        "driver": driver,
+                        "objective": "Explore",
+                        "ui": {"menu": False},
+                    }
                 elif op == "audio":
                     pcm = struct.pack("<hh", 6000, 2000) * 24 + struct.pack("<hh", -6000, -2000) * 24
                     answer = dict(
@@ -138,6 +144,169 @@ def reattach(browser):
             assert page.locator("#handoff").is_disabled()
             assert not page.locator("#stage img").is_visible()
         print("Three attaches, one authenticated page, no stale control: OK")
+
+
+def video_stall(browser):
+    freeze = Event()
+    caps = ("frame", "takeover", "first_person", "audio")
+    with preview(browser) as (page, ticket), attach(ticket, 1, caps, freeze=freeze) as calls:
+        frames = []
+        page.on("response", lambda r: frames.append(r.status) if r.url.endswith("/frame") else None)
+        until(page, lambda: live(page), "missing first frame")
+        page.get_by_role("button", name="Enable audio").click()
+        page.get_by_role("button", name="Take control").click()
+        back = page.get_by_role("button", name="Hand back")
+        back.wait_for()
+        page.keyboard.down("w")
+        page.keyboard.down("c")
+        until(page, lambda: any(a.get("keys") == ["up"] and a.get("aux") for _, a in calls), "no input")
+        freeze.set()
+        start = time.monotonic()
+        until(page, lambda: 202 in frames, "did not reach broker cache expiry")
+        mark = len(calls)
+        page.keyboard.down("a")
+        page.keyboard.press("e")
+        page.keyboard.down("Space")
+        page.wait_for_timeout(10500)
+        elapsed = time.monotonic() - start
+        beats = [a for op, a in calls[mark:] if op == "input"]
+        polls = sum(op == "observe" for op, _ in calls[mark:])
+        audio = sum(op == "audio" for op, _ in calls[mark:])
+        print(
+            f"Video stalled {elapsed:.1f}s: {polls} observations, {audio} audio reads, {len(beats)} inputs"
+        )
+        assert back.is_visible() and back.is_enabled(), "video loss revoked the seat"
+        assert not live(page) and not page.locator("#pad").is_visible()
+        assert polls >= 10 and audio >= 50 and len(beats) >= 7
+        assert not any(op == "release" for op, _ in calls)
+        health = page.locator("#health").inner_text()
+        assert "Tick " in health and "Input neutral" in health and "Audio streaming" in health, health
+        freeze.clear()
+        until(page, lambda: live(page), "fresh video did not recover")
+        page.wait_for_timeout(350)
+        assert back.is_enabled() and sum(op == "takeover" for op, _ in calls) == 1
+        for op, args in calls[mark:]:
+            if op == "input":
+                assert not args["keys"] and not any(args.get(axis) for axis in ("dx", "dy", "aux"))
+        for key in ("w", "a", "c", "Space"):
+            page.keyboard.up(key)
+        page.keyboard.press("d")
+        until(page, lambda: any(a.get("keys") == ["right"] for _, a in calls), "new press lost")
+        back.click()
+        until(page, lambda: any(op == "release" for op, _ in calls), "handback failed")
+        print("Held keys cleared, same seat recovered, fresh press and handback: OK")
+
+
+def delayed_video(browser):
+    # Hold a real decoded JPEG, not the station's watchdog or the control path.
+    with preview(browser) as (page, ticket):
+        with attach(ticket, 1000) as calls:
+            until(page, lambda: live(page), "missing first frame")
+            page.get_by_role("button", name="Take control").click()
+            back = page.get_by_role("button", name="Hand back")
+            back.wait_for()
+            page.keyboard.down("w")
+            until(page, lambda: any(a.get("keys") == ["up"] for _, a in calls), "missing hold")
+            page.evaluate("""() => {
+              const decode = HTMLImageElement.prototype.decode;
+              window.block = true;
+              HTMLImageElement.prototype.decode = async function() {
+                await decode.call(this);
+                if (window.block) await new Promise(resolve => window.resumeDecode = resolve);
+              };
+            }""")
+            until(page, lambda: page.evaluate("!!window.resumeDecode"), "no decode")
+            page.wait_for_timeout(1750)
+            assert not live(page) and back.is_visible(), "decode blocked the video watchdog"
+            assert "decode" in page.locator("#message").inner_text().lower()
+            assert not [a for op, a in calls if op == "input"][-1]["keys"]
+            page.keyboard.up("w")
+            back.click()
+            until(page, lambda: any(op == "release" for op, _ in calls), "cannot hand back during stall")
+            assert page.locator("#handoff").is_disabled(), "blind takeover"
+        freeze = Event()
+        freeze.set()
+        with attach(ticket, 1, freeze=freeze) as replacement:
+            until(page, lambda: any(op == "describe" for op, _ in replacement), "no rediscovery")
+            page.evaluate("window.block = false; window.resumeDecode()")
+            page.wait_for_timeout(350)
+            assert not live(page) and page.locator("#handoff").is_disabled(), "old decode became live"
+            assert not any(op in ("takeover", "release", "input") for op, _ in replacement)
+            freeze.clear()
+            until(page, lambda: live(page), "new attachment failed to render")
+            assert page.get_by_role("button", name="Take control").is_enabled()
+    print("Blocked decoder, handback and attachment change: OK")
+
+
+def delayed_http(browser):
+    with preview(browser) as (page, ticket):
+        with attach(ticket, 1) as calls:
+            until(page, lambda: live(page), "missing first frame")
+            # Defer the real HTTP result until a same-capability game has replaced it.
+            page.evaluate("""() => {
+              const fetch = window.fetch;
+              window.fetch = async (...args) => {
+                const result = await fetch(...args);
+                if (args[0] === '/frame' && result.status === 200 && !window.resumeFrame) {
+                  await new Promise(resolve => window.resumeFrame = resolve);
+                }
+                return result;
+              };
+            }""")
+            until(page, lambda: page.evaluate("!!window.resumeFrame"), "no HTTP frame")
+            assert not any(op == "takeover" for op, _ in calls)
+        freeze = Event()
+        freeze.set()
+        with attach(ticket, 1, freeze=freeze) as replacement:
+            until(page, lambda: any(op == "describe" for op, _ in replacement), "no replacement discovery")
+            until(page, lambda: not live(page), "old game still live")
+            page.evaluate("window.resumeFrame()")
+            page.wait_for_timeout(200)
+            assert not live(page) and page.locator("#handoff").is_disabled(), "stale HTTP enabled controls"
+            assert not page.locator("#stage img").is_visible()
+            freeze.clear()
+            until(page, lambda: live(page), "fresh replacement failed to render")
+            assert not any(op in ("takeover", "release", "input") for op, _ in replacement)
+    print("Late HTTP reply cannot arm replacement controls: OK")
+
+
+def queued_input(browser):
+    with preview(browser) as (page, ticket), attach(ticket, 1) as calls:
+        until(page, lambda: live(page), "missing first frame")
+        page.get_by_role("button", name="Take control").click()
+        page.get_by_role("button", name="Hand back").wait_for()
+        page.evaluate("""() => {
+          const fetch = window.fetch;
+          const decode = HTMLImageElement.prototype.decode;
+          window.fetch = async (...args) => {
+            if (args[0] === '/input' && !window.resumeInput && JSON.parse(args[1].body).keys.length) {
+              await new Promise(resolve => window.resumeInput = resolve);
+              const response = await fetch(...args);
+              window.lateStatus = response.status;
+              return response;
+            }
+            return fetch(...args);
+          };
+          HTMLImageElement.prototype.decode = async function() {
+            await decode.call(this);
+            if (!window.rejectFrame) await new Promise((_, reject) => window.rejectFrame = reject);
+          };
+        }""")
+        until(page, lambda: page.evaluate("!!window.rejectFrame"), "no frame to reject")
+        page.keyboard.down("w")
+        until(page, lambda: page.evaluate("!!window.resumeInput"), "no input to delay")
+        page.keyboard.press("e")  # queued behind the delayed motion
+        mark = len(calls)
+        page.evaluate("window.rejectFrame()")
+        until(page, lambda: any(a.get("keys") == [] for _, a in calls[mark:]), "stop waited behind press")
+        until(page, lambda: live(page), "failed decode never recovered")
+        page.evaluate("window.resumeInput()")
+        until(page, lambda: page.evaluate("window.lateStatus === 409"), "late press not fenced")
+        page.wait_for_timeout(250)
+        assert not any(a.get("keys") or op == "release" for op, a in calls)
+        assert page.get_by_role("button", name="Hand back").is_visible()
+        page.keyboard.up("w")
+        print("Decode failure cancelled queued and in-flight movement: OK")
 
 
 def controls(browser, touch=False):
@@ -264,6 +433,10 @@ if __name__ == "__main__":
             chromium_sandbox=True,
         )
         try:
+            video_stall(browser)
+            delayed_video(browser)
+            delayed_http(browser)
+            queued_input(browser)
             reattach(browser)
             controls(browser)
             controls(browser, touch=True)

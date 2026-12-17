@@ -1,12 +1,32 @@
 """Thread-safe, single-ticket client. A failed mutation is never retried."""
 
+import base64
 import socket
 from contextlib import nullcontext
 from pathlib import Path
 from typing import BinaryIO
 
 from playrelay.wire import REQUEST_LIMIT, RESPONSE_LIMIT, RelayError, decode, encode, result
-from protocol.operations import ROLES, VERSION, denial
+from protocol.operations import MAX_CURSOR, ROLES, VERSION, denial
+
+
+def pcm_packet(packet, after):
+    number, rate, channels, pcm = (packet[k] for k in ("number", "rate", "channels", "pcm"))
+    if (
+        type(number) is not int
+        or not after < number <= MAX_CURSOR
+        or type(rate) is not int
+        or not 8000 <= rate <= 96000
+        or type(channels) is not int
+        or channels != 2
+        or not isinstance(pcm, str)
+        or not 0 < len(pcm) <= 64_000
+    ):
+        raise ValueError
+    raw = base64.b64decode(pcm, validate=True)
+    if not raw or len(raw) % 4:
+        raise ValueError
+    return number, rate, raw
 
 
 def _load(ticket: str | Path | BinaryIO) -> dict:

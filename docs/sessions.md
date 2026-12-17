@@ -1,5 +1,27 @@
 # Independent local sessions
 
+## Sharing a GPU on Linux
+
+Rendered project launches are supported on Linux only. A job marked `settling` is waiting for an earlier launch to finish building and attach, or for an external command's startup interval. Budget for that build time when setting the queue timeout. A memory check is optional; the slot limit applies either way.
+
+`run --render` and `run --window` reserve a slot **before** editing the project, building or starting a broker. Two jobs can run by default. More wait in arrival order for up to five minutes. A running job never gets kicked out. The limit is the lowest one requested by the incoming job or any current holder. For example, start a demanding game with `--gpu-slots 1` for exclusive use among cooperating launchers. Headless `run` bypasses admission.
+
+```sh
+playrelay run ./MyGame --render --gpu-slots 1 --gpu-wait 900 --capture-fps 24
+playrelay gpu --status
+playrelay gpu --slots 1 --wait 600 -- node scripts/render-test.mjs
+```
+
+Use the last form for a **foreground command that owns its renderer**, such as a browser test. Don't wrap a launch that already reserves a slot, a daemonizing script, or a server that merely serves files. Tabs on another device render on that device. The wrapper follows the command's process, not its descendants. Use `--gpu-wait 0` (`gpu --wait 0`) to refuse instead of queuing. Keyboard interruption before admission cancels the waiter. There's no durable job submission: the waiting launcher must stay alive. Don't resend the same launch on each notice.
+
+While waiting, stderr reports position, reason, elapsed time and deadline in JSON. `eta_s` is null: a player may stay indefinitely. `relay_sessions` and `playrelay sessions` also show aggregate `render_queue` occupancy when active. These counts do not give access to another player's commands, tickets or saves. A `gpu_timeout` means the game never started. A stopped process loses its place; the next admission cleans up dead reservations.
+
+On a host with one NVIDIA GPU, `--gpu-min-free-mib N` (`gpu --min-free-mib N`) additionally requires `nvidia-smi` to report at least N MiB free. Only the front waiter probes, after earlier admitted games have connected or external commands have had three seconds to start. An unreadable or ambiguous device fails this optional check. This is a sample, not a memory reservation. Builds, textures loaded later, other applications and unrelated renderers can still exhaust memory. The queue does not change graphics settings or schedule GPU kernels.
+
+Coordination uses short directory locks and per-job files in the same private `XDG_RUNTIME_DIR` and PID namespace. If unset, the default is the user's Linux runtime directory, falling back to a private cache. To coordinate different runtime directories, set `PLAYRELAY_GPU_DIR` to the same existing local, absolute, owner-only directory in each launcher and status client. Separate hosts, users, PID namespaces and unwrapped commands don't coordinate. Keep a single directory per GPU pool. No daemon or project registry is needed.
+
+## Finding a session
+
 **Use a separate `playrelay manage` process for each independent player.** A chat is not an owner. Two chats connected to the same MCP process share its seat, credentials, actions and stop button. Check `relay_status` in each client: if the `owner_id` and `owner_pid` match, you are sharing. If you need isolation, launch separate stdio servers and check again *before* starting a game. `manage --compose` changes where the broker runs, not who owns it.
 
 1. In each server, call `relay_status`. If idle, call `relay_start`. Give each trusted game launcher only its own `adapter_ticket` path: `playrelay run PROJECT --ticket "$TICKET"`. Use separate project copies for simultaneous launchers. Don't read the ticket or paste its contents into chat.

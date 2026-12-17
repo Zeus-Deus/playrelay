@@ -24,6 +24,7 @@ _NEXT = {
     "render_budget": "Check GPU memory, texture streaming and shadow budgets at the same camera and resolution.",
     "frame_hitch": "Trace the game and render threads around this sample. Compare controller time separately.",
     "controller_spike": "Profile the controller tick, active path searches and input dispatch.",
+    "video_stalled": "Compare consecutive producer, delivery and station counters at the first quiet stage.",
     "video_failure": "Check video readback, encoding and media transport under the same viewer load.",
     "failed": "Repeat the preceding action from the recorded state and check the completion event.",
     "blocked": "Retry the approach from this position; check collision and navigation reachability.",
@@ -208,12 +209,41 @@ class _Report:
             if previous.get(name, {}).get("max", 0) < threshold <= window["max"]:
                 self.flag(code, **window)
         video = _numbers(
-            value.get("video"), ("presented", "copied", "superseded", "acknowledged", "failures")
+            value.get("video"),
+            (
+                "presented throttled unsupported submitted pending peak_pending stalled oldest_pending_ms full "
+                "reserve discarded expired_gpu copy_errors copied readback_ms superseded expired_queue "
+                "expired_encode expired_send oversize oversize_drops fallback encode_errors encoded encode_ms "
+                "capture_age_ms slow_exchanges exchange_ms acknowledged connect_errors exchange_errors "
+                "failures target_fps target_quality quality"
+            ).split(),
         )
         if video:
             current["video"] = video
             if video.get("failures", 0) > previous.get("video", {}).get("failures", 0):
                 self.flag("video_failure", **video)
+        delivery = _numbers(
+            value.get("delivery"), ("age_ms", "connections", "idle_closes", "number", "served", "expired")
+        )
+        if delivery:
+            current["delivery"] = delivery
+            old = previous.get("delivery", {})
+            if delivery.get("age_ms", 0) >= 2000 > old.get("age_ms", 0):
+                # This is the first non-advancing counter, not a causal diagnosis.
+                stage = "delivery"
+                for key, label in (
+                    ("presented", "present"),
+                    ("copied", "readback"),
+                    ("encoded", "encoder"),
+                    ("acknowledged", "socket"),
+                ):
+                    if key not in previous.get("video", {}) or key not in video:
+                        stage = "unknown"
+                        break
+                    if previous["video"][key] == video[key]:
+                        stage = label
+                        break
+                self.flag("video_stalled", stage=stage, **delivery)
         self.data["profile"] = current
 
 

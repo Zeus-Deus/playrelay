@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 from typing import cast
 
+from playrelay import gpu
 from playrelay.client import Client, RelayError
 from playrelay.wire import RESPONSE_LIMIT, decode, encode, result
 from protocol.operations import VERSION
@@ -158,12 +159,19 @@ class Publication(socketserver.ThreadingMixIn, socketserver.TCPServer):
             if command[:1] == _WATCH["frame"]:
                 frame = self.spectator.call("frame")
                 if type(frame.get("number")) is int and isinstance(frame.get("jpeg"), str):
-                    return {"result": {"number": frame["number"], "jpeg": frame["jpeg"]}}
+                    result = {"number": frame["number"], "jpeg": frame["jpeg"]}
+                    if "age_ms" in frame:
+                        result["age_ms"] = _number(frame["age_ms"])
+                    return {"result": result}
             if command[:1] == _WATCH["observe"]:
                 from playrelay.viewer import public_state
 
                 try:
-                    return {"result": public_state(self.spectator.call("observe"))}
+                    state = self.spectator.call("observe")
+                    public = public_state(state)
+                    if "tick" in state:
+                        public["tick"] = _number(state["tick"])
+                    return {"result": public}
                 except ValueError:
                     raise RelayError("invalid_response") from None
         except RelayError as exc:
@@ -246,6 +254,13 @@ def catalog():
         except (OSError, RelayError):
             # Broker exited, owner busy, wrong uid or malformed response.
             continue
+    try:
+        queue = gpu.status()
+        if queue["waiting"] or queue["running"]:
+            return {"sessions": rows, "render_queue": queue}
+    except (OSError, RelayError):
+        # Discovery remains available if this host has no shared queue directory.
+        pass
     return {"sessions": rows}
 
 

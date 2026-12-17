@@ -37,9 +37,22 @@ Use your actual mechanic ID and positive 32-bit integer version, not the PlayRel
 
 Run `playrelay sync GAME --check` to check the local schema and adapter state, **not** to prove registration. `playrelay run GAME --check` builds, connects, checks advancing ticks and compares the declarations with live `describe` before committing a pending automatic upgrade. Check actual behavior separately: perform an allowed action, verify its effect and test an invalid target. If the contract changes, review the game code and manifest in the same commit.
 
+## Compare live actions
+
+Use a trusted copy with a running development game. For a terminal launch (`playrelay run GAME`), use its `player_ticket` **path** in another terminal. Confirm it belongs to the intended game: a player ticket selects a session, not a project directory.
+
+```sh
+playrelay migrate GAME --player "$PLAYER_TICKET"
+playrelay migrate GAME --player "$PLAYER_TICKET" --draft
+```
+
+With `--player`, migration compares contracts **only**, even while the launcher holds the project lock. It reads the local manifests and asks once for player `describe`. It doesn't sync, send controls or prove gameplay. `extensions.live` is `compatible`, `undeclared` (no local expectations) or `mismatch`. On mismatch, the command exits nonzero and `differences` lists the fields to review by action. A missing player action can also mean the action isn't player-authorized. `undeclared` actions are informational: games may expose more than a manifest requires.
+
+`--draft` prints candidate manifests in `drafts`, never files. Review each against the actual game code, then copy only the desired objects into **new**, separately named files under `.playrelay/extensions/`. Don't redirect the report to a manifest. Drafts exclude existing mechanic IDs, incomplete or inconsistent contracts and non-player actions. The legacy `target` boolean means `entity` for true and `none` for false when `target_kind` is absent, just as in `run --check`. No target information means no draft. A mismatch suppresses all drafts. Stop the game and run `playrelay run GAME --check` after review.
+
 ## Migrate and upgrade
 
-1. Close the editor and other builds. Back up the project. `playrelay sync GAME --dry-run` distinguishes manual, unmanaged and managed installations. An existing managed pawn binding stays automatic; adding a manifest doesn't change session ownership.
+1. Close the editor and other builds. Back up the project. [Run `playrelay migrate GAME`](projects.md#update-an-existing-project) for the read-only comparison. An existing managed pawn binding stays automatic; adding a manifest doesn't change session ownership.
 2. For a legacy custom session with an enabled, unmodified `Plugins/PlayRelay`, preview `playrelay init GAME --extension --dry-run`. Expect **only** `.playrelay/project.json` to change, with `adopted_from` identifying the original release. Repeat without `--dry-run` to enroll that version in `follow`. This also works without a previous lock. Don't use `--adopt` for a game-created session; that selects the automatic binding.
 3. If adoption refuses modified, missing or additional plugin sources, stop. Keep the fork on `--custom`, or port its game-specific work into the game, recover the matching stock plugin from a reviewed release and preview again. Build outputs under `Binaries` and `Intermediate` are not framework sources. There is no force merge.
 4. [Update the installation](projects.md#update-an-existing-project) used for launch. Review `playrelay sync GAME --dry-run`, then `playrelay run GAME --check` to test the upgrade. A failed build, connection or contract check rolls back pending managed files and lock, **not** build products or game edits. `playrelay sync GAME` (also `init GAME --upgrade`) commits immediately without a live test. `sync GAME --pin` holds a release; `--follow` resumes updates. `--rollback` restores and pins the previous local snapshot.
@@ -52,3 +65,5 @@ Commit the game source, descriptor, stock plugin sources and descriptor, `.playr
 A clean clone can run `playrelay sync GAME --dry-run` and `playrelay run GAME --check` with a compatible installation and its own engine. No reinstallation, author backup or shared session is needed. A clone has no previous local snapshot and can't undo a fresh descriptor edit without the private original; use version control to restore an earlier team revision.
 
 From the PlayRelay checkout, `python3 -B -m integration.team` tests a real local Git commit and fresh clone without an engine. Add `--previous "$PRIOR"` for a trusted earlier checkout to exercise migration, an aborted update, upgrade, rollback and undo. Add `--runtime "$UE"` to build and check the cloned game via the launcher instead of applying an offline sync.
+
+For a headless Godot check, run `python3 -B -m integration.migration --runtime "$GODOT"`. It checks a fork, catalogued legacy stock, adoption, live drafts, gameplay and recovery after a failed contract check in a disposable copy.

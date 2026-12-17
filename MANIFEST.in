@@ -2,6 +2,8 @@ include plugin.json mcp.json AGENTS.md __main__.py
 include playrelay/projects/releases.json
 include docs/*.md
 include integration/*.py
+include adapters/web/*.mjs adapters/web/*.mts adapters/web/package.json
+include examples/three/*.mjs examples/three/*.json examples/three/index.html
 include tests/garden/*.cpp
 recursive-include tests/fixtures *.toml *.rs *.gd *.tscn *.godot *.uproject *.cs *.cpp *.h *.ini
 include tests/fixtures/unreal/*.py adapters/bevy/runner/verify.py

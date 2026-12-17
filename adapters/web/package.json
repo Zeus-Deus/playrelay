@@ -1,0 +1,8 @@
+{
+  "name": "@playrelay/web",
+  "version": "0.5.0",
+  "private": true,
+  "type": "module",
+  "exports": { "types": "./relay.d.mts", "import": "./relay.mjs" },
+  "files": ["relay.mjs", "relay.d.mts"]
+}

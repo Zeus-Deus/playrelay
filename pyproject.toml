@@ -4,15 +4,17 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "playrelay"
-version = "0.4.0"
+version = "0.5.0"
 description = "Local semantic gameplay broker, clients and test tools"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
 
 [project.optional-dependencies]
+media = ["Pillow>=11"]
 mcp = ["mcp==1.30.0"]
-qa = ["mcp==1.30.0", "Pillow>=11", "playwright>=1.55"]
+web = ["websockets==15.0.1"]
+qa = ["mcp==1.30.0", "Pillow>=11", "playwright==1.66.0", "websockets==15.0.1"]
 tunnel-test = ["asyncssh==2.24.2"]
 
 [project.scripts]
@@ -28,6 +30,7 @@ include-package-data = false
 "playrelay.projects" = ["releases.json"]
 "playrelay.viewer" = ["station.html", "station.css", "station.js"]
 "playrelay._assets" = [
+    "web/relay.mjs", "web/relay.d.mts", "web/package.json",
     "unreal/PlayRelay/*.uplugin", "unreal/PlayRelay/Source/**/*.cs",
     "unreal/PlayRelay/Source/**/*.cpp", "unreal/PlayRelay/Source/**/*.h",
     "godot/addons/playrelay/*.gd",

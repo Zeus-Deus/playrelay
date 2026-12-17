@@ -64,7 +64,7 @@ bool FChannel::Open(const FString& Ticket, bool bVideo)
     Hello->SetStringField(TEXT("token"), Token);
     auto Args = MakeShared<FJsonObject>();
     if (bVideo)
-        Args->SetStringField(TEXT("media"), TEXT("jpeg-v1"));
+        Args->SetStringField(TEXT("media"), TEXT("jpeg-v2"));
     Hello->SetObjectField(TEXT("args"), Args);
     // The first rendered tick may arrive after the broker's handshake timeout.
     if (Send(Hello) && Flush())

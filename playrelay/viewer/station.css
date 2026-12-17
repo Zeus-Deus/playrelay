@@ -30,6 +30,8 @@ h1 { margin: 0; font-size: 1.28rem; letter-spacing: -.05em; gap: 8px; }
 h1 svg { color: var(--amber); }
 #role { padding-left: 12px; border-left: 1px solid var(--edge); color: var(--muted); font-size: .88rem; }
 #role:empty { display: none; }
+#health { margin-left: auto; font-size: .8rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+#health:not(:empty) + #signal { margin-left: 0; }
 #signal { margin-left: auto; font-size: .82rem; gap: 8px; color: var(--amber); }
 #signal::before { content: ""; width: 7px; height: 7px; background: currentColor; border-radius: 50%; }
 #signal.live { color: var(--mint); }
@@ -104,6 +106,11 @@ kbd { border: 1px solid var(--edge); border-radius: 5px; padding: 3px 6px; color
   #shortcuts { display: none; }
   #handoff { padding: 0 12px; font-size: .9rem; }
 }
+@media (max-width: 760px) {
+  header { flex-wrap: wrap; row-gap: 0; }
+  #health { order: 1; width: 100%; font-size: .72rem; }
+  #health:not(:empty) + #signal { margin-left: auto; }
+}
 @media (max-width: 580px) {
   main { justify-content: flex-start; }
   header { gap: 8px; }
@@ -148,6 +155,10 @@ kbd { border: 1px solid var(--edge); border-radius: 5px; padding: 3px 6px; color
   #pad { margin: auto 0; padding: 18px 0; }
 }
 @media (max-height: 500px) and (orientation: landscape) and (any-pointer: coarse) {
+  header { flex-wrap: nowrap; gap: 6px; }
+  #health { order: 0; width: auto; }
+  #health:not(:empty) + #signal { margin-left: 0; }
+  @media (max-width: 760px) { h1 span { display: none; } }
   main { display: grid; grid-template-columns: auto 1fr auto; align-content: center; gap: 0 8px; }
   header, footer, #notice { grid-column: 1 / -1; min-height: 54px; padding: 4px 0; }
   #first { grid-column: 1 / -1; justify-content: center; padding: 1px 0; }

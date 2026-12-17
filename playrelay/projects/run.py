@@ -1,5 +1,6 @@
 """One foreground launch owner. A successful spawn is not a successful connection."""
 
+import base64
 import json
 import os
 import signal
@@ -9,25 +10,27 @@ import sys
 import tempfile
 import time
 from contextlib import ExitStack, contextmanager, suppress
+from io import BytesIO
 from pathlib import Path
 
+from playrelay import gpu
 from playrelay.client import Client, RelayError
 from playrelay.contracts import verify_extensions
 from playrelay.managed import ManagedPlayer
 from playrelay.projects import configuration
 from playrelay.projects.engines import detect
 from playrelay.projects.files import exclusive
-from playrelay.projects.launch import plan
+from playrelay.projects.launch import plan, validate_mode
 from playrelay.projects.updates import recover, transition
 from playrelay.version import RELEASE
 
 
 @contextmanager
-def _child(command, cwd, *, stdio=False, output=None, errors=None, lease=None):
+def _child(command, cwd, *, stdio=False, output=None, errors=None, lease=None, slot=None):
     with subprocess.Popen(
         command,
         cwd=cwd,
-        pass_fds=() if lease is None else (lease,),
+        pass_fds=tuple(fd for fd in (lease, slot) if fd is not None),
         start_new_session=True,
         stdin=None if stdio else subprocess.DEVNULL,
         stdout=output,
@@ -117,6 +120,85 @@ def _connected(client, game, timeout):
     raise RelayError("startup_timeout", "No advancing gameplay. Check bindings and rerun with --log FILE.")
 
 
+def _decoder():
+    try:
+        from PIL import Image
+
+        return Image
+    except ImportError:
+        raise RelayError(
+            "missing_decoder", "Install playrelay[media] for rendered launch checks."
+        ) from None
+
+
+def decode_frame(encoded):
+    Image = _decoder()
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+        if not raw.endswith(b"\xff\xd9"):
+            raise ValueError
+        with Image.open(BytesIO(raw), formats=["JPEG"]) as image:
+            if image.width * image.height > 16777216:
+                raise ValueError
+            image.load()
+            return image.size
+    except (OSError, ValueError, TypeError, Image.DecompressionBombError):
+        raise RelayError("invalid_frame", "Cannot decode the game JPEG.") from None
+
+
+def check_media(viewer, *, video, audio, deadline):
+    pending = {key for key, enabled in (("frame", video), ("audio", audio)) if enabled}
+    checks = {}
+    first = None
+    attachment = None
+    while pending:
+        if time.monotonic() >= deadline:
+            raise RelayError(
+                "media_timeout",
+                "Game attached but requested media did not advance.",
+                {"pending": sorted(pending)},
+            )
+        if attachment is None:
+            info = viewer.call("describe")
+            attachment = info.get("attachment")
+            if not isinstance(attachment, str) or not attachment:
+                raise RelayError("invalid_response", "Missing media attachment identity.")
+            if not pending.issubset(info.get("capabilities", [])):
+                raise RelayError("unsupported", "The attached game does not advertise requested media.")
+        for key in sorted(pending):
+            try:
+                packet = viewer.call(key, **({"after": 0} if key == "audio" else {}))
+                if key == "audio":
+                    from playrelay.client import pcm_packet
+
+                    number, rate, raw = pcm_packet(packet, 0)
+                    checks[key] = {"number": number, "rate": rate, "samples": len(raw) // 4}
+                else:
+                    number = packet["number"]
+                    if type(number) is not int or number < 0:
+                        raise ValueError
+                    if packet.get("age_ms", 0) >= 1500:
+                        continue
+                    if first is None:
+                        first = number
+                        continue
+                    if number <= first:
+                        continue
+                    width, height = decode_frame(packet["jpeg"])
+                    checks[key] = {"number": number, "width": width, "height": height}
+                pending.remove(key)
+            except RelayError as exc:
+                if exc.code not in ("busy", "not_ready", "unsupported"):
+                    raise
+            except (KeyError, ValueError, TypeError):
+                raise RelayError("invalid_response", "Invalid media packet.") from None
+        if pending:
+            time.sleep(0.08)
+    if attachment and viewer.call("describe").get("attachment") != attachment:
+        raise RelayError("stale_attachment")
+    return checks
+
+
 def _wait(game, client, ticket, stdio):
     with ExitStack() as stack:
         server = None
@@ -169,7 +251,20 @@ def launch(options, ready):
     if not 1 <= options.startup <= 3600:
         raise RelayError("invalid_arguments", "--startup must be between 1 and 3600 seconds.")
     project = detect(options.project)
-    with exclusive(project) as lease, ExitStack() as stack:
+    validate_mode(project, options)
+    with ExitStack() as stack:
+        # Queue before locking, editing or creating a broker. Re-read everything
+        # after admission: a previous job may have updated the project.
+        slot = None
+        if options.render or options.window:
+            if options.ticket:
+                with ExitStack() as probe:
+                    _borrow(options.ticket, probe)
+            if options.check:
+                _decoder()
+            slot = stack.enter_context(gpu.reserve(options))
+            project = detect(options.project)
+        lease = stack.enter_context(exclusive(project))
         recover(project, dry_run=options.no_build)
         config = configuration(project)
         from playrelay.projects import read_extensions
@@ -214,9 +309,19 @@ def launch(options, ready):
                     diagnostics.record(ticket.with_name("inspector.json"), options.diagnostics, log_path)
                 )
             game = children.enter_context(
-                _child(recipe.game, project.root, output=log, errors=log, lease=lease)
+                _child(
+                    recipe.game,
+                    project.root,
+                    output=log,
+                    errors=log,
+                    lease=lease,
+                    slot=slot.fd if slot else None,
+                )
             )
+            deadline = time.monotonic() + options.startup
             info = _connected(client, game, options.startup)
+            if slot:
+                slot.bind(game.pid)
             expected = report["release"]
             if expected and info["adapter_release"] != expected:
                 if expected not in ("0.1.0", "0.2.0") or info["adapter_release"] is not None:
@@ -227,6 +332,16 @@ def launch(options, ready):
             if read_extensions(project) != extensions:
                 raise RelayError("extension_changed", "Extension declarations changed during launch.")
             info["extensions"] = verify_extensions(extensions, info)
+            if options.check and (options.render or options.window or options.audio):
+                viewer = Client(ticket.with_name("spectator.json"))
+                if viewer.role != "spectator":
+                    raise RelayError("invalid_ticket")
+                deadline = max(deadline, time.monotonic() + 10)
+                info["media"] = check_media(
+                    viewer, video=options.render or options.window, audio=options.audio, deadline=deadline
+                )
+                if read_extensions(project) != extensions:
+                    raise RelayError("extension_changed")
             info["sync"] = report
         if not options.mcp:
             if not options.check and not options.ticket:

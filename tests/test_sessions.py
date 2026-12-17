@@ -25,7 +25,7 @@ class Sessions(unittest.TestCase):
         stack = ExitStack()
         self.addCleanup(stack.close)
         home = stack.enter_context(TemporaryDirectory())
-        stack.enter_context(patch.dict(os.environ, HOME=home))
+        stack.enter_context(patch.dict(os.environ, HOME=home, PLAYRELAY_GPU_DIR=home))
         stack.enter_context(patch("tempfile.tempdir", home))
         self.first = self.owner()
         self.second = self.owner()
@@ -184,6 +184,15 @@ class Sessions(unittest.TestCase):
                 self.assertEqual(pending.result(timeout=3), public)
             self.assertEqual(view.call("frame"), frame)
             self.assertTrue(sessions.catalog()["sessions"][0]["attached"])
+
+    def test_watch_forwards_only_public_health_counters(self):
+        one = self.first.call("start")
+        view = sessions.Spectator(one["owner_id"])
+        public = {"driver": "agent", "objective": "Explore", "ui": {"menu": False}, "tick": 18}
+        frame = {"number": 19, "age_ms": 1530, "jpeg": "/9j/2Q=="}
+        for op, payload in (("observe", public), ("frame", frame)):
+            with self.subTest(op=op), patch.object(Client, "call", return_value={**payload, "extra": 17}):
+                self.assertEqual(view.call(op), payload)
 
     def test_raw_socket_cannot_run_lifecycle_or_takeover(self):
         one = self.first.call("start")

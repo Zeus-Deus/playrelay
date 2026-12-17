@@ -13,7 +13,8 @@ import time
 from contextlib import suppress
 from pathlib import Path
 
-from playrelay import sessions
+# Pin the spectator projection before an update, not on the first watch request.
+from playrelay import sessions, viewer
 from playrelay.client import Client, RelayError
 from playrelay.version import RELEASE
 from protocol.operations import ROLES
@@ -39,6 +40,42 @@ BROKER_MODULES = (
     "version",
     "contracts",
 )
+PROTOCOL_MODULES = ("__init__", "operations", "seat")
+
+# Keep the original absolute pathname: an updater can unlink even the host's cwd.
+_BASE = Path(__file__).absolute().parents[1]
+_SOURCES = (
+    *(
+        _BASE / "playrelay" / f"{name}.py"
+        for name in (*BROKER_MODULES, "managed", "mcp_server", "sessions", "gpu")
+    ),
+    *(_BASE / "protocol" / f"{name}.py" for name in PROTOCOL_MODULES),
+    Path(viewer.__file__),
+    _BASE / "playrelay/compose.yaml",
+    *(_BASE / name for name in ("plugin.json", "mcp.json", "__main__.py") if (_BASE / name).is_file()),
+)
+RECOVERY = (
+    "Keep live games connected. Run playrelay sessions and match your saved owner_id and session_id. "
+    "For your own seat, use playrelay call PLAYER observe with player.json beside your saved adapter_ticket. "
+    "Do not start a second broker. When idle, reconnect PlayRelay MCP or use playrelay preview --spectator."
+)
+_RELOAD = "PlayRelay installation changed. " + RECOVERY
+
+
+def _installation():
+    # Metadata only: never import or execute the replacement to check its version.
+    try:
+        return tuple((s.st_dev, s.st_ino, s.st_ctime_ns) for s in (path.stat() for path in _SOURCES))
+    except OSError:
+        return None
+
+
+_LOADED = _installation()
+
+
+def _reload_required():
+    return _LOADED is None or _installation() != _LOADED
+
 
 LIFECYCLE = {
     "sessions": _tool(
@@ -47,7 +84,9 @@ LIFECYCLE = {
         True,
     ),
     "status": _tool(
-        "Check PlayRelay framework version, broker and connected game. Does not start anything.", True
+        "Check the loaded PlayRelay version, reload_required after updates, broker and connected game. "
+        "Does not start anything.",
+        True,
     ),
     "start": _tool(
         "Start or reuse this player's private broker. For a trusted, initialized project, a coding agent "
@@ -144,7 +183,7 @@ class ManagedPlayer:
         code = Path(self._code.name).resolve()
         for package, files in {
             "playrelay": BROKER_MODULES,
-            "protocol": ("__init__", "operations", "seat"),
+            "protocol": PROTOCOL_MODULES,
         }.items():
             (code / package).mkdir()
             for name in files:
@@ -181,9 +220,8 @@ class ManagedPlayer:
         return subprocess.Popen(argv, cwd=root, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 
     def _launch(self, root: Path):
-        base = Path(__file__).resolve().parent.parent
         if self.backend == "compose":
-            return self._compose(base, root)
+            return self._compose(_BASE, root)
         argv = [
             sys.executable,
             "-E",
@@ -199,7 +237,7 @@ class ManagedPlayer:
         ]
         return subprocess.Popen(
             argv,
-            cwd=base,
+            cwd=_BASE,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -213,7 +251,10 @@ class ManagedPlayer:
         try:
             self._process = self._launch(self._root)
             # The broker announces readiness only after closing the last ticket file.
-            if not _ready(self._process.stdout, 60 if self.backend == "compose" else 8):
+            ready = _ready(self._process.stdout, 60 if self.backend == "compose" else 8)
+            if _reload_required():
+                raise RelayError("reload_required", _RELOAD)
+            if not ready:
                 raise RelayError(
                     "start_failed", f"{self.backend} broker did not become ready. Check the runtime."
                 )
@@ -278,6 +319,8 @@ class ManagedPlayer:
             "running": False,
             "attached": False,
         }
+        if _reload_required():
+            status.update(reload_required=True, next=_RELOAD)
         if self._client is not None:
             assert self._root is not None
             try:
@@ -323,6 +366,8 @@ class ManagedPlayer:
                     if op == "stop" or (self._process and self._process.poll() is not None):
                         self._stop()
                     if op == "start":
+                        if _reload_required():
+                            raise RelayError("reload_required", _RELOAD)
                         backend = args.get("backend", self.backend)
                         if backend != self.backend and (
                             self._process is not None or self.default_backend == "compose"

@@ -186,6 +186,10 @@ async def exercise(options):
                 await asyncio.sleep(0.1)
             run.info = await asyncio.to_thread(run.client().call, "describe")
             result = await measure(run, broker)
+            if options.picture_loss:
+                from integration.picture_loss import recover
+
+                result["picture_loss"] = await recover(run, broker)
         finally:
             await broker.close()
             forced = False
@@ -212,6 +216,10 @@ async def exercise(options):
 
 
 if __name__ == "__main__":
-    options = arguments(__doc__).parse_args()
+    parser = arguments(__doc__)
+    parser.add_argument(
+        "--picture-loss", action="store_true", help="also interrupt video for ten seconds in Chromium"
+    )
+    options = parser.parse_args()
     require(options.render and not options.window and not options.course, "use --render on Signal Garden")
     asyncio.run(exercise(options))

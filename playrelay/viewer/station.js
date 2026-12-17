@@ -14,20 +14,58 @@ let discover = false;
 let epoch;
 let capabilities = new Set();
 const has = name => capabilities.has(name);
+let connection = 0;
+let presented, validUntil = 0;
+let simulation = "", observed = 0, acknowledged = 0, audioUntil = 0;
+let neutral = false;
+const fresh = () => live && !closed && !document.hidden && performance.now() < validUntil;
+
+function health() {
+  const now = performance.now();
+  const parts = [];
+  if (simulation) parts.push(now - observed < 2000 ? simulation : "State delayed");
+  if (grant) {
+    const ready = now - acknowledged < 1800;
+    const mode = fresh() ? "Input ready" : neutral ? "Input neutral" : "Input stopping";
+    parts.push(ready ? mode : "Input delayed");
+  }
+  if (has("audio")) {
+    const streaming = context?.state === "running" && now < audioUntil;
+    parts.push(!context ? "Audio off" : streaming ? "Audio streaming" : "Audio waiting");
+  }
+  const text = parts.join(" · ");
+  if ($("#health").textContent !== text) $("#health").textContent = text;
+}
 
 function status(label, message) {
   if ($("#signal").textContent === label && $("#message").textContent === (message || "")) return;
+  const changed = live !== !message;
   live = !message;
-  handoff.disabled = !live || switching;
+  handoff.disabled = switching || (!grant && !live);
   if (!live) {
-    if (grant || switching) release().catch(() => {});
+    presented = undefined;
+    $("#signal").title = message;
+    if (changed) clearKeys();
     $("img").removeAttribute("src");
   }
+  if (changed && grant) showTurn();
   $("#signal").textContent = label;
   $("#signal").classList.toggle("live", !message);
   $("#message").textContent = message || "";
   $("#message").hidden = !message;
   $("img").hidden = !!message;
+  health();
+}
+
+function disconnect(label = "Offline", message = "Waiting for a game. Leave this tab open to reconnect.") {
+  connection++;
+  epoch = undefined;
+  capabilities.clear();
+  simulation = "";
+  mute();
+  release().catch(() => {});
+  $("#objective").textContent = "";
+  status(label, message);
 }
 
 async function post(path, data = {}, token = session) {
@@ -42,110 +80,121 @@ async function post(path, data = {}, token = session) {
   });
   if (response.status === 403) {
     closed = true;
-    mute();
-    status("Closed", "Start the viewer again for a new link.");
+    disconnect("Closed", "Start the viewer again for a new link.");
   }
   return response;
 }
 
 async function observe() {
   while (!closed) {
-    if (document.hidden || (discover && epoch === undefined)) {
+    if (document.hidden) {
       await pause(500);
       continue;
     }
-    const current = epoch;
+    let current = connection;
     try {
+      // Check attachment identity independently of fetching or decoding a JPEG.
+      if (discover) {
+        const info = await post("/features");
+        if (!info.ok) throw new Error();
+        const next = await info.json();
+        if (closed || current !== connection) continue;
+        if (next.epoch !== epoch) {
+          disconnect("Waiting", "Connecting to the game…");
+          current = connection;
+          epoch = next.epoch;
+          capabilities = new Set(next.capabilities);
+          mute();
+          handoff.hidden = !human || !has("takeover") || !has("frame");
+          if (!has("frame")) status("Unavailable", "No video advertised. Start with streaming enabled.");
+        }
+      }
       const response = await post("/observe");
       if (!response.ok) throw new Error();
       const state = await response.json();
-      if (closed || current !== epoch) continue;
+      if (closed || current !== connection) continue;
+      observed = performance.now();
+      simulation = state.tick === undefined ? "State received" : `Tick ${state.tick}`;
       if (!grant) {
-        $("#driver").textContent = state.driver === "human" ? "Human driving" : "Agent driving";
+        $("#driver").textContent = state.driver === "agent" ? "Agent driving" : "Human driving";
       }
       $("#objective").textContent = state.menu ? "Menu open" : state.objective;
     } catch {
-      if (!grant) $("#driver").textContent = "";
-      $("#objective").textContent = "";
+      if (!closed && current === connection) disconnect();
     }
     await pause(500);
   }
 }
 
+async function present(image, deadline) {
+  let timer;
+  try {
+    await Promise.race([
+      image.decode().then(() => new Promise(requestAnimationFrame)),
+      new Promise((_, reject) => { timer = setTimeout(reject, deadline - performance.now()); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    URL.revokeObjectURL(image.src);
+  }
+}
+
 async function stream() {
-  let after = -1;
-  let received = 0;
-  let check = 0;
+  let after = -1, previous;
   while (!closed) {
-    if (document.hidden) {
-      await pause(500);
+    if (document.hidden || (discover && !has("frame"))) {
+      await pause(100);
       continue;
     }
+    const current = connection;
+    if (previous !== current) after = -1;
+    previous = current;
+    const started = performance.now();
+    let reason = "Waiting for video…";
     try {
-      if (discover && performance.now() >= check) {
-        const info = await post("/features");
-        if (!info.ok) throw new Error();
-        const next = await info.json();
-        if (closed) return;
-        if (next.epoch !== epoch) {
-          status("Waiting", "Connecting to the game…");
-          after = -1;
-          epoch = next.epoch;
-          capabilities = new Set(next.capabilities);
-          mute();
-          handoff.hidden = !human || !has("takeover");
-        }
-        check = performance.now() + (has("frame") ? 4000 : 1000);
-      }
-      if (discover && !has("frame")) {
-        status("Unavailable", "No video advertised. Start the game with streaming enabled.");
-        await pause(500);
-        continue;
-      }
       const response = await post("/frame", { after, epoch });
-      if (closed) return;
+      if (closed || current !== connection) continue;
       if (response.status === 200) {
+        const number = Number(response.headers.get("X-Frame-Number"));
+        const age = Number(response.headers.get("X-Frame-Age-Ms"));
+        const deadline = started + 1500 - age;
+        if (!Number.isSafeInteger(number) || number <= after || !Number.isSafeInteger(age) || age < 0) {
+          throw new Error();
+        }
+        after = number;
+        const blob = await response.blob();
+        if (closed || current !== connection) continue;
+        if (performance.now() >= deadline) throw new Error();
         const image = new Image();
         image.alt = "Live game view";
-        image.src = URL.createObjectURL(await response.blob());
-        try {
-          await image.decode();
-          if (closed) return;
-          $("img").replaceWith(image);
-          after = Number(response.headers.get("X-Frame-Number"));
-          received = performance.now();
-          status("Live");
-        } finally {
-          URL.revokeObjectURL(image.src);
-        }
+        image.src = URL.createObjectURL(blob);
+        reason = "Video decode delayed. Waiting for a fresh frame…";
+        await present(image, deadline);
+        if (closed || current !== connection || document.hidden) continue;
+        if (performance.now() >= deadline) throw new Error();
+        if (live && !fresh()) status("Waiting", "Video paused.");
+        $("img").replaceWith(image);
+        presented = number;
+        $("#signal").title = `Video frame ${number} decoded and presented`;
+        validUntil = deadline;
+        status("Live");
       } else if (response.status === 409) {
-        mute();
-        after = -1;
-        check = 0;
-        status("Waiting", "Connecting to the game…");
+        disconnect();
       } else if (response.status === 202) {
-        status("Waiting", "Waiting for the first frame…");
-        await pause(500);
+        status("Waiting", after < 0 ? "Waiting for the first frame…" : "Video paused. Waiting for a fresh frame…");
+        await pause(200);
       } else if (response.status === 501) {
         status("Unavailable", "This game does not support streaming.");
         await pause(1500);
-      } else if (response.status === 204) {
-        if (performance.now() - received > 1800) status("Waiting", "Waiting for a new frame…");
-      } else {
+      } else if (response.status !== 204) {
         throw new Error();
       }
       await pause(40);
     } catch {
-      if (closed) return;
-      after = -1;
-      check = 0;
-      epoch = undefined;
-      capabilities.clear();
-      mute();
-      $("#objective").textContent = "";
-      $("#driver").textContent = "";
-      status("Offline", "Waiting for a game. Leave this tab open to reconnect.");
-      await pause(800);
+      if (closed || current !== connection) continue;
+      if (discover) status("Waiting", reason);
+      else disconnect();
+      await pause(200);
     }
   }
 }
@@ -157,6 +206,7 @@ let context;
 function mute() {
   const previous = context;
   context = undefined;
+  audioUntil = 0;
   if (previous) previous.close().catch(() => {});
   audio.setAttribute("aria-pressed", "false");
   audio.title = audio.ariaLabel = "Enable audio";
@@ -200,6 +250,7 @@ async function play(ctx) {
     if (next < ctx.currentTime + 0.003) next = ctx.currentTime + 0.04;
     source.start(next);
     next += buffer.duration;
+    audioUntil = performance.now() + (next - ctx.currentTime) * 1000 + 500;
     await pause(16);
   }
 }
@@ -248,20 +299,19 @@ function showTurn(message = "") {
   $("#first").hidden = $("#aux").hidden = !aiming();
   look.hidden = !aiming() || !stage.requestPointerLock;
   $("#notice").textContent = message;
-  $("#driver").textContent = grant ? "You're driving" : "";
-  $("#shortcuts").hidden = !grant;
-  $("#pad").hidden = !grant;
+  $("#driver").textContent = grant ? (live ? "You're driving" : "Seat held · controls paused") : "";
+  $("#shortcuts").hidden = $("#pad").hidden = !grant || !live;
   for (const button of document.querySelectorAll("[data-key]")) button.classList.remove("active");
   handoff.classList.toggle("owned", !!grant);
   handoff.textContent = grant ? "Hand back" : "Take control";
+  handoff.disabled = switching || (!grant && !fresh());
+  health();
 }
 
 async function release() {
   const previous = grant;
   grant = null;
-  generation++;
-  held.clear();
-  unlock();
+  clearKeys();
   showTurn();
   if (previous) {
     const response = await post("/release", { grant: previous, seq: ++seq });
@@ -270,6 +320,7 @@ async function release() {
 }
 
 handoff.onclick = async () => {
+  if (switching || (!grant && !fresh())) return;
   switching = true;
   handoff.disabled = true;
   try {
@@ -277,23 +328,25 @@ handoff.onclick = async () => {
       await release();
     } else {
       const version = generation;
-      const response = await post("/takeover", { seq: ++seq, epoch });
+      const response = await post("/takeover", { seq: ++seq, epoch, presented });
       if (!response.ok) throw new Error();
       grant = (await response.json()).grant;
-      if (!live || version !== generation || document.hidden) await release();
+      neutral = false;
+      acknowledged = performance.now();
+      if (!fresh() || version !== generation) await release();
       showTurn();
     }
   } catch {
     showTurn("Handoff not confirmed. Check the connection and try again.");
   } finally {
     switching = false;
-    handoff.disabled = !live;
+    handoff.disabled = !grant && !fresh();
   }
 };
 
 const stage = $("#stage");
 const look = $("#look");
-const aiming = () => grant && has("first_person");
+const aiming = () => grant && fresh() && has("first_person");
 const locked = () => document.pointerLockElement === stage;
 let drag;
 let dx = 0, dy = 0, timer = 0;
@@ -367,12 +420,14 @@ function sendKeys() {
   const turn = grant;
   const version = generation;
   if (!turn) return;
+  if (!fresh() && live) return status("Waiting", "Video paused. Waiting for a fresh frame…");
   if (queued >= 10) {
     release().catch(() => {});
     showTurn("Input delayed. Take control again when ready.");
     return;
   }
-  const buttons = new Set(held.values());
+  const buttons = new Set(live ? held.values() : []);
+  const frame = presented;
   const keys = [...buttons].filter(key => typeof key === "string");
   let aux = 0;
   for (const key of buttons) if (typeof key === "number") aux |= key;
@@ -382,13 +437,18 @@ function sendKeys() {
   const now = performance.now();
   lastSent = now;
   queue = queue.then(async () => {
+    if (version !== generation) return;
     queued--;
-    if (turn !== grant || version !== generation || performance.now() - now > 250) return;
+    if (turn !== grant || performance.now() - now > 250 || (frame !== undefined && !fresh())) return;
     try {
-      const response = await post("/input", { grant: turn, seq: ++seq, keys, ...axes });
+      const response = await post("/input", { grant: turn, seq: ++seq, keys, presented: frame, ...axes });
+      if (turn !== grant || version !== generation) return;
+      if (response.status === 412) return status("Waiting", "Video paused. Waiting for a fresh frame…");
       if (!response.ok) throw new Error();
+      neutral = frame === undefined;
+      acknowledged = performance.now();
     } catch {
-      if (grant !== turn) return;
+      if (grant !== turn || version !== generation) return;
       release().catch(() => {});
       showTurn("Control lost. Take control again when ready.");
     }
@@ -397,6 +457,10 @@ function sendKeys() {
 
 function clearKeys() {
   generation++;
+  // Don't queue a stop behind a pending HTTP reply. The sequence fence also
+  // rejects any superseded press that reaches the station after the stop.
+  queue = Promise.resolve();
+  queued = 0;
   unlock();
   for (const button of document.querySelectorAll("[data-key]")) button.classList.remove("active");
   held.clear();
@@ -405,7 +469,7 @@ function clearKeys() {
 
 window.addEventListener("keydown", event => {
   const key = bindings[event.code] || (aiming() && extra[event.code]);
-  if (!grant || !key || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (!grant || !fresh() || !key || event.ctrlKey || event.metaKey || event.altKey) return;
   event.preventDefault();
   if (event.repeat) return;
   held.set(event.code, key);
@@ -416,7 +480,7 @@ window.addEventListener("keyup", event => {
 });
 for (const button of document.querySelectorAll("[data-key]")) {
   button.onpointerdown = event => {
-    if (!grant || event.button !== 0) return;
+    if (!grant || !fresh() || event.button !== 0) return;
     button.setPointerCapture(event.pointerId);
     button.classList.add("active");
     held.set(event.pointerId, Number(button.dataset.key) || button.dataset.key);
@@ -429,7 +493,7 @@ for (const button of document.querySelectorAll("[data-key]")) {
   button.oncontextmenu = event => event.preventDefault();
   // Screen readers and keyboard activation can click without a pointer.
   button.onclick = event => {
-    if (!grant || event.detail !== 0) return;
+    if (!grant || !fresh() || event.detail !== 0) return;
     held.set(button, Number(button.dataset.key) || button.dataset.key);
     sendKeys();
     held.delete(button);
@@ -438,16 +502,12 @@ for (const button of document.querySelectorAll("[data-key]")) {
 }
 window.addEventListener("blur", clearKeys);
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) {
-    mute();
-    release().catch(() => {});
-  }
+  if (document.hidden && !closed) disconnect();
 });
-window.addEventListener("pagehide", () => {
-  mute();
-  release().catch(() => {});
-});
+window.addEventListener("pagehide", () => disconnect());
 setInterval(() => {
+  if (live && !fresh()) status("Waiting", "Video paused. Waiting for a fresh frame…");
+  health();
   if (grant && (held.size || performance.now() - lastSent > 900)) sendKeys();
 }, 90);
 

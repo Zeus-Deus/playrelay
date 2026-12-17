@@ -12,7 +12,7 @@ from contextlib import closing, suppress
 from pathlib import Path
 
 from playrelay.client import RelayError
-from playrelay.managed import LIFECYCLE, ManagedPlayer, _load_role
+from playrelay.managed import LIFECYCLE, RECOVERY, ManagedPlayer, _load_role
 from playrelay.version import RELEASE
 from playrelay.viewer import serve
 from protocol.operations import tools_for
@@ -123,7 +123,11 @@ def _stdio(command, root, expected):
             if actual != expected:
                 raise RelayError("catalog_mismatch")
             status = request(3, "tools/call", name="relay_status", arguments={})["structuredContent"]
-            if status.get("framework") != RELEASE or status.get("running") is not False:
+            if (
+                status.get("framework") != RELEASE
+                or status.get("running") is not False
+                or status.get("reload_required")
+            ):
                 raise RelayError("host_stale")
         finally:
             host.stdin.close()
@@ -193,9 +197,8 @@ def doctor(args):
         report["next"] = (
             "Check the plugin installation, uv and SDK availability; do not copy the broker into a game."
         )
-    if report["chat"] in ("not_exposed", "stale_connection") and "error" not in report:
-        report["next"] = (
-            "Check the active profile and manual MCP overrides. Reconnect MCP when idle. Use preview and call from this installation meanwhile."
-        )
+    if report["chat"] in ("not_exposed", "stale_connection"):
+        advice = report.get("next", "Check the active profile and manual MCP overrides.")
+        report["next"] = f"{advice} {RECOVERY}"
     print(json.dumps(report, indent=2))
     return int("next" in report)

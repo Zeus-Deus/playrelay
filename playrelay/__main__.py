@@ -55,6 +55,7 @@ def register_scenario(commands):
 
 
 def main(argv=None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
     parser = argparse.ArgumentParser(prog="playrelay", description="Play and test a connected game.")
     parser.add_argument("--version", action="version", version=RELEASE)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -113,6 +114,15 @@ def main(argv=None) -> int:
             "--" + action, dest="action", action="store_const", const=action, default="sync", help=help_text
         )
     run = commands.add_parser("run", help="build, launch and verify a trusted development project")
+    # A standalone broker image contains neither engine launchers nor local operators.
+    if argv[:1] != ["broker"]:
+        from playrelay import gpu, web
+        from playrelay.projects import migration
+
+        web.register(commands)
+        migration.register(commands)
+        gpu.register(commands)
+        gpu.options(run, "gpu-")
     run.add_argument("project", type=Path, nargs="?", default=Path.cwd())
     run.add_argument("--runtime", type=Path, help="Unreal installation root, Godot executable or Cargo")
     run.add_argument(
@@ -124,6 +134,9 @@ def main(argv=None) -> int:
     run.add_argument("--log", type=Path, help="new private file for build and game output")
     run.add_argument("--diagnostics", type=Path, help="record private inspector evidence to a new file")
     run.add_argument("--audio", action="store_true", help="opt in to Unreal game audio streaming")
+    run.add_argument(
+        "--capture-fps", type=int, help="cap Unreal video capture (2–60); does not cap simulation"
+    )
     run.add_argument(
         "--first-person", action="store_true", help="enable first-person input on the Unreal pawn"
     )
@@ -168,6 +181,12 @@ def main(argv=None) -> int:
             )
     args = parser.parse_args(argv)
     try:
+        if args.command == "web":
+            return web.run(args)
+        if args.command == "migrate":
+            return migration.run(args)
+        if args.command == "gpu":
+            return gpu.run(args)
         if args.command in ("preview", "doctor"):
             from playrelay import host
 

@@ -26,6 +26,9 @@ def verify(dist):
         require(
             {
                 "integration/continuity.py",
+                "integration/web.py",
+                "examples/three/package-lock.json",
+                "adapters/web/test.mjs",
                 "integration/team.py",
                 "integration/pursuit.py",
                 "integration/station.py",
@@ -64,6 +67,12 @@ def verify(dist):
         expected.update(
             {
                 "playrelay/projects/extensions.py",
+                "playrelay/projects/migration.py",
+                "playrelay/gpu.py",
+                "playrelay/web.py",
+                "playrelay/_assets/web/package.json",
+                "playrelay/_assets/web/relay.mjs",
+                "playrelay/_assets/web/relay.d.mts",
                 "playrelay/contracts.py",
                 "playrelay/diagnostics.py",
                 "playrelay/host.py",

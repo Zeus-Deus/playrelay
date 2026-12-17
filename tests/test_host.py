@@ -36,8 +36,28 @@ class Host(unittest.TestCase):
                     [*args, "--chat-version", version], cwd=work, capture_output=True, env=env, timeout=8
                 )
                 self.assertEqual(stale.returncode, 1, stale.stderr)
-                self.assertEqual(json.loads(stale.stdout)["chat"], issue)
+                report = json.loads(stale.stdout)
+                self.assertEqual(report["chat"], issue)
+                self.assertIn("playrelay sessions", report["next"])
+                self.assertIn("player.json", report["next"])
+                self.assertIn("playrelay call", report["next"])
+                self.assertNotIn(work, str(report))
                 self.assertFalse(any(Path(work).glob("playrelay-*")))
+
+    def test_missing_sdk_launcher_still_explains_the_existing_seat_route(self):
+        with tempfile.TemporaryDirectory() as work:
+            check = subprocess.run(
+                [sys.executable, "-IB", ROOT, "doctor", "--mcp", "--chat-version", "missing"],
+                cwd=work,
+                env={"HOME": work, "PATH": work},
+                capture_output=True,
+                timeout=8,
+            )
+            self.assertEqual(check.returncode, 1, check.stderr)
+            report = json.loads(check.stdout)
+            self.assertEqual(report["error"], "missing_uv")
+            self.assertEqual(report["stdio"], "not_checked")
+            self.assertIn("playrelay call", report["next"])
 
     def test_backend_choice_is_closed_and_cannot_replace_a_live_broker(self):
         with closing(ManagedPlayer()) as client:

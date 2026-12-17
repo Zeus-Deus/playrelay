@@ -107,7 +107,27 @@ Check the tunnel succeeded **before** opening the exact invitation on the browse
 
 1. In the intended profile, check `hermes plugins list` and search for `playrelay` alone. Look for `mcp__playrelay__relay_status`. Tool names are supplied by the host. A zero-result search in one conversation does not show that the game or broker failed.
 2. From the [installed CLI](projects.md#install-once), run `playrelay doctor --mcp --chat-version missing` or supply the actual `framework` value from `relay_status`. Use `python3 -IB "$plugin"` instead of `playrelay` for a Git install. The check starts a separate stdio process, initializes MCP, compares tool names and calls status without launching a game or broker. The plugin may download the pinned SDK via uv. `stdio: verified` and `chat: not_exposed` can both be true; a missing or stale chat returns nonzero. Without `--chat-version` the chat is unverified.
-3. Check for manual overrides, profile or tool-set restrictions. When the broker is idle, reconnect MCP and retry in a fresh chat. Do not restart a working game to troubleshoot tool search. The CLI or a separate stdio client works independently. Neither needs a copy of the broker in the game repository.
+3. Check for manual overrides, profile or tool-set restrictions. To continue in this chat, follow the steps below. The probe doesn't repair tool visibility. Verify that separately by calling `relay_status` through the chat.
+
+## Continue in the same chat after an update
+
+`relay_status.framework` identifies the loaded host, not the files now on disk. A managed host that detects replaced or missing runtime files adds `reload_required: true` and `next` to status. Even a same-version replacement can trigger this. `relay_start` then refuses with `reload_required` **before** launching another broker. The host does not load the replacement into itself. Existing player operations, `relay_sessions` and explicit `relay_stop` still work. Hosts from before this check may instead report `start_failed` or `host_stale`; compare `framework` with the installed CLI's `--version`.
+
+**Already playing?** Keep the original MCP connection and game launcher open. Use the existing player tools if visible. Don't stop the broker, reconnect, or run the game again just to refresh tools. Closing the owner can end the game.
+
+**Tools missing but you have shell access?** Use the [reviewed installation](projects.md#install-once) on the same host and account. For a Git install substitute `python3 -IB "$plugin"` for `playrelay` in the commands below. Run `playrelay sessions` and match both `owner_id` and `session_id` against your saved `relay_start` or `relay_status`. Confirm nobody else is driving. Use only that seat's saved `adapter_ticket` path as `TICKET`, without reading its contents:
+
+```sh
+PLAYER="${TICKET%/adapter.json}/player.json"
+playrelay tools "$PLAYER"
+playrelay call "$PLAYER" observe
+```
+
+Check the player catalog, game state and driver before acting. A separate SDK client can instead launch `playrelay mcp "$PLAYER"` over stdio. This is a ticket client, **not** `manage`: it creates no broker, has no lifecycle tools and can disconnect without stopping the game. Use only one driver. Never fetch tickets by ID, scan temporary directories or switch roles. If ownership, ticket or compatibility is uncertain, ask the owner; an empty discovery list doesn't prove the game has stopped. Don't retry a mutation with an unknown outcome.
+
+**Finished or starting from idle?** Once the owner has confirmed the session can end, use its `relay_stop` and verify `running: false`. Reconnect just the PlayRelay MCP server when idle and recheck status. If the chat can't reconnect, [run `playrelay preview --spectator`](#keep-the-browser-open) from the updated installation for a new session and use its new ticket paths. Neither CLI route needs a gateway restart.
+
+To exercise the replacement and fallback with the MCP SDK and a disposable headless game on Linux, run `python -B -m integration.host_swap --godot "$GODOT"` from a checkout with the QA extra and a Godot 4.8 binary.
 
 ## Keep the browser open
 

@@ -2,6 +2,13 @@
 
 These are local results on Linux x86-64, not hosted CI results. Run the [build steps](running.md) first. Use a new private `RUN` directory for each batch. Run the native keyboard check in a private desktop, not against another person's active window.
 
+## Browser-native play and stream recovery · 0.5
+
+- [Dusk Dispatch](web.md#qualification) completed delivery through MCP on Three.js r180 with Chromium 160, on WebGPU (SwiftShader) and WebGL2. The check verifies the courier in two rendered locations, the shared seat contract, keyboard interruption, pause, handback and restart. This is scripted gameplay, not model-led exploration. No hardware-WebGPU performance claim.
+- `python -B -m integration.media --render --picture-loss --engine "$UE" --out "$RUN"` ran Signal Garden on Unreal 5.9.0. It holds a movement key, blocks only the JPEG socket for ten seconds and requires advancing simulation, neutral input during the outage, fresh video within five seconds of resuming, no new takeover, no replay of held keys, a fresh movement and a successful handback. It does not identify the cause of an unrelated game's stall or guarantee uninterrupted rendering on a saturated GPU.
+- `python -B -m integration.render_queue "$GODOT"` uses a private display and separate projects. A second rendered launch waited, a headless check ran immediately, the first game opened its gate and the queued game produced a decoded frame after handoff. This tests admission, not driver isolation or GPU throughput.
+- `integration.migration`, `integration.host_swap` and `integration.perception` use live Godot games. They exercise fork preservation and rollback, replacement of a disposable plugin while retaining the same broker, and newly visible routes with interruption. The host replacement test uses a changed version marker on the current code, not an update to a user's gateway. `integration.upgrade` separately checks a real prior installation.
+
 ## Project extensions and live control · 0.4
 
 - `python3 -B -m integration.team --previous "$PRIOR" --runtime "$UE"` ran against a separate checkout of 0.3.1. A local Git clone upgraded its stock adapter, built and attached Signal Garden on Unreal 5.9.0, then rolled back. Game code and contracts were unchanged. The clone test uses local Git, not a remote push.

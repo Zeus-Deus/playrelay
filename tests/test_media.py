@@ -49,10 +49,8 @@ class MediaTests(unittest.IsolatedAsyncioTestCase):
         reply = decode(await asyncio.wait_for(reader.readline(), 2))
         return reply, reader, writer
 
-    async def attach(self):
-        reply, self.control, self.game = await self.request(
-            self.adapter["token"], "attach", media="jpeg-v1"
-        )
+    async def attach(self, mode="jpeg-v1"):
+        reply, self.control, self.game = await self.request(self.adapter["token"], "attach", media=mode)
         self.assertIn("media_token", reply.get("result", {}), "adapter cannot negotiate isolated media")
         return reply["result"]["media_token"]
 
@@ -171,4 +169,35 @@ class MediaTests(unittest.IsolatedAsyncioTestCase):
         writer.write(packet(2))
         self.assertEqual(await asyncio.wait_for(reader.read(1), 1), b"\x01")
         self.assertEqual((await self.frame())["result"]["number"], 2)
+        await self.healthy()
+
+    async def test_capture_age_excludes_idle_and_recovers_after_late_frame(self):
+        self.game.close()
+        await self.control.read()
+        self.authority = await self.attach("jpeg-v2")
+        reader, writer = await self.publish()
+
+        async def send(number, age):
+            writer.write(struct.pack("!QII", number, len(JPEG), age) + JPEG)
+            self.assertEqual(await asyncio.wait_for(reader.read(1), 1), b"\x01")
+
+        await send(1, 2001)
+        self.assertEqual((await self.frame())["error"]["code"], "not_ready")
+        await self.healthy()
+        await asyncio.sleep(1.1)
+        await send(2, 340)
+        frame = (await self.frame())["result"]
+        self.assertEqual(frame["number"], 2)
+        self.assertTrue(340 <= frame["age_ms"] < 1000, frame)
+        await asyncio.sleep(0.03)
+        self.assertGreater((await self.frame())["result"]["age_ms"], frame["age_ms"])
+        call = asyncio.create_task(self.request(self.ticket("inspector")["token"], "profile"))
+        command = decode(await asyncio.wait_for(self.control.readline(), 1))
+        self.game.write(encode({"v": 1, "id": command["id"], "result": {"tick": 56}}))
+        health = (await call)[0]["result"]["delivery"]
+        self.assertEqual((health["number"], health["expired"], health["served"]), (2, 1, 2))
+        self.assertEqual(health["idle_closes"], 0)
+        self.assertGreaterEqual(health["age_ms"], frame["age_ms"])
+        writer.write(b"\0")
+        self.assertEqual(await asyncio.wait_for(reader.read(1), 2), b"")
         await self.healthy()

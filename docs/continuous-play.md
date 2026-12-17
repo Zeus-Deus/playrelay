@@ -11,9 +11,26 @@ Give the player a short route and let the game steer. The agent can inspect a ch
 
 Keep the planned horizon short around choices. A human turn clears the old queue, not just the current steering goal. Don't append speculative purchases, dialogue choices or other irreversible actions.
 
+## What changed since the last survey?
+
+Call `relay_discover(detail="spatial")` twice while moving. The normal response is unchanged; this option adds `spatial`. Each row in `spatial.targets` is keyed by **both** `target_kind` (`entity` or `route`) and `id`. Match it to `visible` or `routes` for the game's label, links and other details.
+
+- `offset` points from the player to the target in game coordinates. `distance` is straight-line distance, not path length. Both use XY and include Z when both points supply it. Missing geometry gives `null`, not zero.
+- `since` is the previous spatial survey tick. `self_delta` and each target's `delta` are displacements, not velocities. A stationary gate can have zero `delta` and negative `distance_delta` because **you** got closer. Changes need advancing ticks and comparable samples; no motion is inferred across a gap in visibility.
+- `visibility` is `new`, `visible` again on consecutive samples, or `returned` after an absence. `last_seen` is the prior sample tick for that ID. `lost` lists targets that disappeared since the last survey, without actions or predicted positions. Only spatial surveys advance this comparison, not intervening `observe` calls or background planning. It retains up to 256 typed IDs per lease; `omitted` counts current rows beyond the cap. A takeover resets the baseline.
+- `available` excludes blocked or unavailable offers. `in_range` is the game's boolean or `null`. `actions` lists up to 32 matching player actions, respecting target kinds, per-target `affordances` when supplied and the action named on a route. `interact` requires confirmed range; `approach` is omitted when already in range. These are candidates, **not** precondition checks or permission to act on an old sample.
+
 ## Exploration without a route
 
-Use `relay_explore` with the current `lease` and `limit` (1–16 distinct targets). The controller rechecks visibility at each stop, preferring objects in range, then XY proximity and stable ID. Optional `targets` narrows the search. No interactions run by default. To allow opening the gate and lighting the beacon in Tidekeeper, also pass `interact: ["gate", "beacon"]`. The beacon only becomes available after the gate opens. The broker does not search the scene for it.
+Use `relay_explore` with the current `lease` and `limit` (1–16 distinct entities). The controller rechecks visibility at each stop, preferring objects in range, then proximity (including height when known) and stable ID. Optional `targets` narrows the search. No interactions run by default. To allow opening the gate and lighting the beacon in Tidekeeper, also pass `interact: ["gate", "beacon"]`. The beacon only becomes available after the gate opens. The broker does not search the scene for it. If the game lists `affordances`, exploration skips unlisted approaches and interactions, checking again on arrival.
+
+### Keep exploring beyond the visible area
+
+In Sunpost's `--pilotage` mode the gate starts out of sight. Try `relay_explore(lease=lease, limit=1, route_action="sail", route_limit=6, interact=["gate"])`, then `relay_progress(id=plan_id, timeout_ms=16000)`. Expect three sailings, an approach and the authorized interaction. Verify `Open` and score `175` with `relay_observe`. [Run the headless MCP check](../integration/perception.py) with `python -B -m integration.perception /path/to/godot`; it also interrupts the first trip and checks that the old lease is rejected.
+
+- Supply `route_action` **and** `route_limit` (1–32) together. Omit both to stay with entity visits. With no eligible unvisited entity, this authorizes the nearest unused **currently offered** route for that action. `targets` filters entities, not traversal. Exploration stops when the requested set is exhausted. It never uses the same route ID twice, even if the game offers it again.
+- The game must declare a route action with a completion event and expose player position. A route needs a matching targeted journal event, a fresh observation on the same lease, an empty goal and measurable displacement. No displacement or repeating the same directed leg without a new visit fails with `no_progress`. A stale result or changed action contract stops the run. There is no automatic retry.
+- `steps` records the observation tick (`observed`) and `decision` (`route`, `visit`, `interact`) in this mode. Only confirmed entity visits count toward `limit`; routes have their own budget. `route_limit` means another traversal was needed but the budget ran out. `done` describes the end of the search, not completion of a quest. Check `visited` and game state even when the plan ended normally.
 
 This is a bounded visit policy, not a quest solver or path planner. Empty candidates means `exhausted`, **not** proof that every area is reachable. Last-seen IDs are a rolling memory of up to 256 observed entities per lease, not extra authority. A missing target must become visible again before the player can use it. The game supplies navigation, sight rules, usable interactions and any traversal links. An inaccessible target can stop a run. Re-observe and change route rather than spinning on a blocked action.
 

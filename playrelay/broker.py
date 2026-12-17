@@ -226,14 +226,18 @@ class Broker:
                 if set(request) != {"v", "token", "op", "args"}:
                     raise RelayError("invalid_request")
                 op, args = request["op"], request["args"]
-                if role == "adapter" and op == "attach" and args in ({}, {"media": "jpeg-v1"}):
+                if (
+                    role == "adapter"
+                    and op == "attach"
+                    and args in ({}, {"media": "jpeg-v1"}, {"media": "jpeg-v2"})
+                ):
                     if self._game is not None:
                         raise RelayError("already_attached")
                     self._game = _Game(writer)
                     try:
                         hello: dict = {"lab": self.lab}
                         if args:
-                            self._game.media = Media()
+                            self._game.media = Media(timed=args["media"] == "jpeg-v2")
                             hello["media_token"] = self._game.media.token
                         writer.write(encode({"v": VERSION, "result": hello}))
                         await self._game.receive(reader)
@@ -251,11 +255,13 @@ class Broker:
                     await media.serve(writer)
                     return
                 game = self._game
-                if op == "takeover" and "attachment" in args:
+                if op in ("takeover", "input", "release") and "attachment" in args:
                     if args["attachment"] != game.attachment:
                         raise RelayError("stale_attachment")
-                    args = {}
+                    args = {key: value for key, value in args.items() if key != "attachment"}
                 payload = await game.director.call(role, op, args)
+                if op == "profile" and game.media:
+                    payload = {**payload, "delivery": game.media.health()}
                 if op == "describe" and role in ("human", "spectator"):
                     payload = {**payload, "attachment": game.attachment}
                 response = encode({"v": VERSION, "result": payload})

@@ -285,12 +285,23 @@ class Projects(unittest.TestCase):
 
         self.ue.write_text('{"FileVersion":3}')
         opts = Namespace(
-            runtime=self.root, no_build=True, render=True, window=False, audio=True, first_person=True
+            runtime=self.root,
+            no_build=True,
+            render=True,
+            window=False,
+            audio=True,
+            first_person=True,
+            capture_fps=24,
         )
         with patch("playrelay.projects.launch._executable", side_effect=lambda path: path):
             flags = plan(detect(self.ue), {"mode": "extension"}, opts, "adapter.json").game
             self.assertNotIn("-PlayRelayAuto", flags)
             self.assertIn("-PlayRelayFirstPerson", flags)
+            self.assertIn("-PlayRelayCaptureFPS=24", flags)
+            opts.capture_fps = 0
+            with self.assertRaises(RelayError):
+                plan(detect(self.ue), {"mode": "extension"}, opts, "adapter.json")
+            opts.capture_fps = None
             self.assertIn("-PlayRelayAudio", flags)
             self.assertIn("-RenderOffscreen", flags)
             self.assertNotIn("-nosound", flags)

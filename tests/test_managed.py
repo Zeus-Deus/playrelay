@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 import sys
 import unittest
@@ -29,6 +30,60 @@ class Managed(unittest.TestCase):
             identity = managed._identity(path)
             with patch.object(Path, "open", side_effect=AssertionError("reopened ticket by name")):
                 self.assertEqual(managed._load_role(path, identity, "player").role, "player")
+
+    def test_idle_host_refuses_changed_installation_before_launch(self):
+        root = Path(__file__).resolve().parents[1]
+        with TemporaryDirectory() as work:
+            for package in ("playrelay", "protocol"):
+                shutil.copytree(root / package, Path(work) / package)
+            script = """
+from pathlib import Path
+from unittest.mock import patch
+from playrelay.client import RelayError
+from playrelay.managed import ManagedPlayer
+
+owner = ManagedPlayer()
+assert not owner.call('status').get('reload_required')
+broker = Path('playrelay/broker.py')
+broker.write_bytes(broker.read_bytes() + b'\\n# same release')
+with patch.object(owner, '_launch', side_effect=AssertionError('attempted stale launch')):
+    for backend in ('native', 'compose'):
+        try:
+            owner.call('start', backend=backend)
+        except RelayError as exc:
+            assert exc.code == 'reload_required' and 'MCP' in exc.message
+        else:
+            raise AssertionError('stale start accepted')
+    status = owner.call('status')
+    assert status['reload_required'] and not status['running'] and 'next' in status
+    assert 'adapter_ticket' not in status and owner.call('stop') == status
+owner.close()
+"""
+            result = subprocess.run(
+                [sys.executable, "-EBs", "-c", script], cwd=work, capture_output=True, timeout=8
+            )
+            self.assertEqual(result.returncode, 0, result.stderr.decode())
+
+    def test_installation_lost_during_start_does_not_publish_a_new_seat(self):
+        from playrelay import managed
+
+        owner = ManagedPlayer()
+        self.addCleanup(owner.close)
+        ready = managed._ready
+
+        def replaced(*args):
+            self.assertTrue(ready(*args))
+            missing = patch.object(managed, "_installation", return_value=None)
+            missing.start()
+            self.addCleanup(missing.stop)
+            return True
+
+        with patch.object(managed, "_ready", replaced):
+            with self.assertRaises(RelayError) as error:
+                owner.call("start")
+        self.assertEqual(error.exception.code, "reload_required")
+        self.assertFalse(owner.call("status")["running"])
+        self.assertIsNone(owner._process)
 
     def test_does_not_advertise_replaced_adapter_ticket(self):
         with TemporaryDirectory() as tmp, patch("tempfile.tempdir", tmp):
@@ -117,7 +172,10 @@ class Managed(unittest.TestCase):
             first.call("start")
 
     def test_plugin_uses_its_own_root_and_matches_the_sdk_pin(self):
+        from playrelay import managed
+
         root = Path(__file__).resolve().parents[1]
+        self.assertIn(root / "playrelay/gpu.py", managed._SOURCES)
         manifest = json.loads((root / "plugin.json").read_text())
         self.assertEqual(manifest["name"], "playrelay")
         servers = json.loads((root / "mcp.json").read_text())["mcpServers"]

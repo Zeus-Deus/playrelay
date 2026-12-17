@@ -61,13 +61,19 @@ jobs:
           sudo apt-get install -y clang lld
           python3 -m venv "$RUNNER_TEMP/qa"
           source "$RUNNER_TEMP/qa/bin/activate"
-          python -m pip install playwright==1.66.0 'Pillow>=11'
+          python -m pip install '.[qa]'
           python -m playwright install --with-deps chromium
           python -B -m unittest integration.viewport_test -v
           python -B examples/browser/build.py "$RUNNER_TEMP/garden.html"
           python -B examples/browser/test_browser.py "$RUNNER_TEMP/garden.html"
           python -B -m integration.viewer
           python -B -m integration.station
+          python -B -m unittest discover -s tests -p test_web.py -v
+          node --test adapters/web/test.mjs
+          npm --prefix examples/three ci --ignore-scripts
+          npm --prefix examples/three run build
+          python -B -m integration.web --out "$RUNNER_TEMP/webgpu"
+          python -B -m integration.web --backend webgl2 --out "$RUNNER_TEMP/webgl2"
 
   bevy:
     runs-on: ubuntu-latest
@@ -131,6 +137,12 @@ jobs:
           ref: f7629385434d0b8c3bbce0fd950b721ea866927f
           path: managed
           persist-credentials: false
+      - name: Fetch the 0.4.0 extension installer
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: f9d69ab55254d1405cbee98af40d433b76262da5
+          path: extensions
+          persist-credentials: false
       - run: |
           archive=Godot_v4.8-stable_linux.x86_64.zip
           curl -fsSL --retry 2 -o "$archive" "https://github.com/godotengine/godot/releases/download/4.8-stable/$archive"
@@ -140,15 +152,20 @@ jobs:
           python3 -B -m integration.scenarios --godot "$RUNNER_TEMP/${archive%.zip}"
           python3 -m venv "$RUNNER_TEMP/player"
           source "$RUNNER_TEMP/player/bin/activate"
-          python -m pip install '.[mcp]'
+          python -m pip install '.[mcp,media]'
           project="$RUNNER_TEMP/Night Shift"
           cp -R tests/fixtures/godot "$project"
           python -B -m integration.projects "$project" --runtime "$RUNNER_TEMP/${archive%.zip}"
           python -B -m integration.projects "$project" --runtime "$RUNNER_TEMP/${archive%.zip}" --stdio
           python -B -m integration.upgrade --previous previous --engine godot --runtime "$RUNNER_TEMP/${archive%.zip}"
           python -B -m integration.upgrade --previous managed --engine godot --runtime "$RUNNER_TEMP/${archive%.zip}"
+          python -B -m integration.upgrade --previous extensions --engine godot --runtime "$RUNNER_TEMP/${archive%.zip}"
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a python -B -m integration.render_queue "$RUNNER_TEMP/${archive%.zip}"
           python -B -m integration.continuity "$RUNNER_TEMP/${archive%.zip}" --godot adapters/godot --objective Open
           python -B -m integration.pursuit "$RUNNER_TEMP/${archive%.zip}"
+          python -B -m integration.perception "$RUNNER_TEMP/${archive%.zip}"
+          python -B -m integration.host_swap --godot "$RUNNER_TEMP/${archive%.zip}"
+          python -B -m integration.migration --runtime "$RUNNER_TEMP/${archive%.zip}"
           python -B -m integration.diagnostics_live --binary "$RUNNER_TEMP/${archive%.zip}"
           python -B -m integration.team --previous managed
           (cd "$RUNNER_TEMP" && playrelay doctor --mcp)

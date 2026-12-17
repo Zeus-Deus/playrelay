@@ -73,8 +73,9 @@ _OPERATIONS = {
     "discover": (
         _PLAYER,
         True,
-        "Survey player-visible targets, current objective, actions and previously seen IDs. Memory is not visibility.",
-        _object(""),
+        "Survey visible targets, objective, actions and last-seen IDs. detail=spatial adds typed action "
+        "candidates, offsets, motion and visibility changes since the last spatial survey. Memory is not visibility.",
+        _object("", detail={"type": "string", "enum": ["spatial"]}),
     ),
     "plan": (
         _PLAYER,
@@ -95,11 +96,14 @@ _OPERATIONS = {
         _PLAYER,
         False,
         "Visit up to limit currently or subsequently visible targets, nearest first. Re-survey at each stop. "
-        "No interactions unless explicitly allowed by target ID in interact. Stops on failure or takeover.",
+        "No interactions unless allowed by ID in interact. Optionally pair route_action with route_limit "
+        "to traverse that many distinct offered routes when no unvisited targets are visible. Stops on failure or takeover.",
         _object(
             "lease limit",
             lease=_NAME,
             limit=_integer(1, 16),
+            route_action=_NAME,
+            route_limit=_integer(1, 32),
             interact=_list(_NAME, 16, unique=True),
             targets=_list(_NAME, 32, unique=True),
             timeout_ms=_integer(100, 60000),
@@ -145,7 +149,7 @@ _OPERATIONS = {
         _HANDS,
         False,
         "Release held input and hand back to the agent.",
-        _object("lease", lease=_NAME),
+        _object("lease", lease=_NAME, attachment=_NAME),
     ),
     "input": (
         _HANDS,
@@ -154,6 +158,7 @@ _OPERATIONS = {
         _object(
             "lease keys",
             lease=_NAME,
+            attachment=_NAME,
             keys=_KEYS,
             dx=_integer(-2048, 2048),
             dy=_integer(-2048, 2048),
@@ -285,6 +290,8 @@ def denial(role: str, op: str, args: object) -> str | None:
     if not isinstance(op, str) or op not in _OPERATIONS or role not in _OPERATIONS[op][0]:
         return "forbidden"
     if not _matches(_OPERATIONS[op][3], args):
+        return "invalid_arguments"
+    if op == "explore" and ("route_action" in args) != ("route_limit" in args):
         return "invalid_arguments"
     if op == "plan":
         if ("append" in args) != ("offset" in args) or ("append" in args and "timeout_ms" in args):

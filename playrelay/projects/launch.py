@@ -75,16 +75,31 @@ def _editor(project, runtime, skip):
     ]
 
 
-def plan(project, config, options, ticket):
+def validate_mode(project, options):
+    capture = getattr(options, "capture_fps", None)
+    if capture is not None and (
+        project.engine != "unreal" or not (options.render or options.window) or not 2 <= capture <= 60
+    ):
+        raise RelayError(
+            "invalid_arguments", "--capture-fps requires Unreal video and a rate from 2 to 60."
+        )
     audio = getattr(options, "audio", False)
     first_person = getattr(options, "first_person", False)
     if (audio or first_person) and project.engine != "unreal":
         raise RelayError("unsupported", "--audio and --first-person require an Unreal binding.")
-    auto = config["mode"] in ("auto", "adopted")
+
     if options.render and project.engine != "unreal" or options.window and project.engine == "bevy":
         raise RelayError("unsupported", "This engine has no binding for the requested display mode.")
     if options.no_build and project.engine != "unreal":
         raise RelayError("unsupported", "--no-build is only for a prebuilt Unreal editor target.")
+
+
+def plan(project, config, options, ticket):
+    validate_mode(project, options)
+    capture = getattr(options, "capture_fps", None)
+    audio = getattr(options, "audio", False)
+    first_person = getattr(options, "first_person", False)
+    auto = config["mode"] in ("auto", "adopted")
     if project.engine == "unreal":
         editor, build = _editor(project, options.runtime, options.no_build)
         command = [
@@ -111,6 +126,8 @@ def plan(project, config, options, ticket):
             command.extend(["-stdout", "-FullStdOutLogOutput"])
         if options.window or options.render:
             command += ["-windowed", "-ResX=1280", "-ResY=720", "-PlayRelayVideo"]
+            if capture is not None:
+                command.append(f"-PlayRelayCaptureFPS={capture}")
         if not options.window:
             command.append("-RenderOffscreen" if options.render else "-nullrhi")
             command.extend(["-NonRealtimeAudio", "-ExecCmds=t.MaxFPS 30"] if audio else ["-nosound"])

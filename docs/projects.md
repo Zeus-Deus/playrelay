@@ -4,6 +4,25 @@ Use a trusted development copy. `init` reads project metadata and writes an adap
 
 ## Update an existing project
 
+Not sure who owns an existing integration? Close the editor and other builds, then run:
+
+```sh
+playrelay migrate ./MyGame
+```
+
+This prints a JSON report. It doesn't install, recover an interrupted update, start a broker, execute project code or write project files. `changes` is a preview, not a record of edits. Read each option's `when` before using its `preview` and `apply` commands. Choose **one** controller. The report can't tell which code creates a session.
+
+| `status` | What to do |
+| --- | --- |
+| `unmanaged` | Review the proposed install. For an existing external binding use `init --custom` instead. |
+| `adoptable` | The enabled adapter matches a catalog release. Adoption changes only the lock. For Unreal choose `--extension` for a game-created session, `--adopt` for the automatic pawn binding. Then rerun `migrate` to see the upgrade. |
+| `managed` | Compare `release` with `target` and inspect `changes`. The preview honors pins. Use `run --check` to test the update before it commits. |
+| `manual` | Keep the external binding or review the Bevy integration manually. No automatic port is available. |
+| `diverged` | Keep the original. `diff` lists modified, missing and extra vendor paths. `diff.against` names the comparison release: the identified release or, if unknown, the launcher's release. A difference from that reference is **not** proof of a local edit. Port and test in a separate copy before retrying. |
+| `blocked` | Resolve `reason` before making changes. For example, restore the right lock from version control or review the pending update before recovery. |
+
+`diverged` and `blocked` exit nonzero. Migration is conservative: it also flags unexpected files inside adapter directories that ordinary sync might leave untouched. `local_broker` flags a separate broker copy, not a managed update target. Local manifest validation leaves `extensions.live` at `not_checked`; [compare live actions](extensions.md#compare-live-actions) separately.
+
 For new gameplay code, use [project extensions](extensions.md). An extension is a declaration checked against game code, not a Python plugin loaded into the broker. Keep a custom fork intact until its game-specific changes have been ported and played on a separate development copy.
 
 **One installation, many projects.** Update the Git plugin once in the profile that owns it. Use [its bundled CLI](#install-once) to launch each game. A separately installed CLI, a checked-out broker and an existing Docker image do not follow a plugin update. `playrelay --version` identifies the launcher; `relay_status` reports the running host's `framework`. Reconnect MCP when idle if these differ or that field is missing. A stale broker ticket won't launch a managed game. Updating files cannot hot-reload an already connected MCP process.

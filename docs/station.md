@@ -18,9 +18,13 @@ For a native window, replace `--render` with `--window` on a supported adapter. 
 
 ## Drive
 
-**Live** means the browser decoded a recent frame. **Waiting** means there isn't a new picture yet. **Unavailable** can mean the game didn't advertise video. Check the launch flags before troubleshooting controls.
+**Live** means the browser decoded a recent frame and put it on the page. **Waiting** means there's no fresh picture; the message distinguishes a slow decoder from missing video. **Unavailable** can mean the game didn't advertise video. Check the launch flags before troubleshooting controls.
 
-Choose **Take control** on a live human page. Use WASD or arrow keys to move, E to interact, M for menu and R to restart. Touch users have a direction pad and action buttons. The game decides what each input does. **Hand back** returns control to the agent; the agent needs a fresh lease. Losing focus clears held inputs. A hidden tab, a stalled picture or a lost stream ends the browser turn.
+Choose **Take control** on a live human page. Use WASD or arrow keys to move, E to interact, M for menu and R to restart. Touch users have a direction pad and action buttons. The game decides what each input does. **Hand back** returns control to the agent; the agent needs a fresh lease. Losing focus clears held inputs.
+
+If the picture stalls, look at the header. An advancing **Tick** means the simulation is still running. **Input neutral** means the game acknowledged empty controls. **Audio streaming** means the browser is scheduling recent samples, not necessarily audible sound. These signals are independent of video.
+
+**When video stops**, the station clears held and queued input, including mouse movement. It won't take control or steer without a fresh picture. The freshness limit is 1.5 seconds, including the frame age reported by the broker when available. While the same game is connected, empty inputs keep your seat for up to 20 seconds of video loss. You can still **Hand back**. If the picture returns in time, press the keys again; old movement won't resume. Hiding the tab, losing control or changing games ends the turn. If the browser disappears, the station releases the seat after four seconds without input.
 
 For an opted-in Unreal binding, add `--first-person` to the launch. The extra controls appear only for a human driving a game that advertises `first_person`:
 
@@ -47,4 +51,4 @@ python3 -B -m unittest discover -s tests -p test_station.py -v
 python3 -B -m integration.station
 ```
 
-The headless check uses the real `view` command and broker with a disposable wire adapter. It checks three attaches on one page, mouse lock, simultaneous touch movement and look, held buttons, gesture-gated nonzero Web Audio and mute. It tests the browser path, not native game rendering, a particular game's bindings or speaker hardware.
+The headless check uses the real `view` command and broker with a disposable wire adapter. It stops video for over ten seconds with controls held and audio running, delays HTTP and JPEG decoding across attachments, and checks that late input cannot replay. It also checks three attaches on one page, mouse lock, simultaneous touch movement and look, held buttons, gesture-gated nonzero Web Audio and mute. It tests the browser path, not native game rendering, a particular game's bindings or speaker hardware.

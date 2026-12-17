@@ -41,6 +41,14 @@ The report is a new, owner-only file (mode `0600`) capped at 64 KiB. It keeps th
 
 Each log pass examines at most the newest 1 MiB and 8,192 rows, classifying only the first 4 KiB per line. Check `skipped_bytes` and `long_lines`. A partial last line waits for a newline or finalization. A changed file identity or detected shrink starts a new generation. Rotation, truncation followed by rapid regrowth, buffering and very noisy logs can hide messages. The recorder does not bound or sanitize the separate **raw** log.
 
+## When the picture freezes
+
+Compare the simulation tick with successive `profile.video` and `profile.delivery` samples from the inspector. The broker counts new producer connections, idle closes, expired arrivals, the most recent published number, its age in milliseconds, and completed frame replies (`served`, including repeat reads). Only timed producers include capture age. The browser can still be behind after a successful reply. Check the station separately; never infer display FPS from engine ticks.
+
+`video_stalled` marks the first sample crossing two seconds of age after publication. Its `stage` names the first quiet counter between the two samples, **not** a root cause. For example, `readback` means presentations advanced but copies didn't. `unknown` can mean missing baseline counters. No first frame is a startup problem, not an age measurement.
+
+`run --check --render` and `run --check --window` require the optional `media` extra. They require increasing frame numbers and decode a JPEG, not just a capability flag. `--check --audio` requires a valid stereo PCM packet, not audible sound. Requested media gets the remaining startup budget with at least ten seconds after attachment. Failure during a managed update triggers the same rollback as an adapter mismatch. These checks don't measure scene quality or validate the browser's audio device.
+
 ## Verify
 
 ```sh

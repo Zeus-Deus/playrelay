@@ -24,6 +24,8 @@ Check `hermes plugins list` for **playrelay · enabled**. Without dependency app
 
 ## Connect a game
 
+**Already using a bridge?** Start with `playrelay migrate ./MyGame`. It compares local files without changing them. For an existing browser game, use the [JavaScript and TypeScript SDK](docs/web.md) instead of `init`. The browser renders the game locally; PlayRelay carries actions and observations, not pixels.
+
 Give a coding agent the game folder, not a screenshot:
 
 > Set up PlayRelay for this development project. Preview the changes first. Connect it to your PlayRelay session, describe what the player can do, then perform one legal interaction and verify the outcome. Stop the broker when done.
@@ -42,13 +44,13 @@ To play through Hermes, call `relay_start`, then run `playrelay run ./MyGame --t
 
 `relay_discover` shows what the player can see. `relay_pursue` takes a goal and chooses the next leg from fresh observations. `relay_explore` visits nearby targets. `relay_plan` queues actions; `relay_progress` tells you when to add more. `relay_cancel` interrupts the route and `relay_stop` disconnects. [How to keep moving →](docs/continuous-play.md)
 
-Use [sessions](docs/sessions.md) to find a game to watch, [keep a browser station open](docs/running.md#keep-the-browser-open) across builds, or [save a repeatable test](docs/scenarios.md).
+Use [sessions](docs/sessions.md) to find a game to watch, [keep a browser station open](docs/running.md#keep-the-browser-open) across builds, or [save a repeatable test](docs/scenarios.md). [Sharing a GPU?](docs/sessions.md#sharing-a-gpu-on-linux) Rendered launches queue by default on Linux; `playrelay gpu --status` shows occupancy. Headless checks bypass the queue.
 
 **Adding a mechanic?** Put its implementation, [extension manifest](docs/extensions.md) and tests in the **game repository**. Use `init --extension` for a game-owned binding with managed framework files. Don't patch the broker or copy the player SDK. PlayRelay verifies the declared actions against the running game. Your team reviews and shares the changes with normal Git commits; PlayRelay never pushes them.
 
 PlayRelay can install the bridge, but **the game decides which targets and actions a player can use**. See [Unreal](docs/unreal-binding.md), [Godot](docs/godot-binding.md) and [Bevy](docs/bevy-binding.md) for the binding contracts. Existing integrations can use `init --custom`.
 
-**Try a game:** [Unreal · Signal Garden](docs/running.md#build-the-unreal-example) · [Godot · Sunpost](adapters/godot/README.md) · [Bevy · Switchyard Courier](adapters/bevy/README.md) · [Offline browser game](examples/browser/README.md) (no MCP)
+**Try a game:** [Three.js · Dusk Dispatch](docs/web.md) · [Unreal · Signal Garden](docs/running.md#build-the-unreal-example) · [Godot · Sunpost](adapters/godot/README.md) · [Bevy · Switchyard Courier](adapters/bevy/README.md) · [Offline browser game](examples/browser/README.md) (no MCP)
 
 Tested on Linux with Unreal 5.9.0, Godot 4.8 and Bevy 0.20.1. The managed player has no lab tools. [Diagnostics, replay, browser viewing and test results](docs/verification.md) depend on the adapter.
 
@@ -59,6 +61,9 @@ Tested on Linux with Unreal 5.9.0, Godot 4.8 and Bevy 0.20.1. The managed player
 
 | Goal | Exercise | Evidence and scope |
 | --- | --- | --- |
+| Play a browser-native game | [Three.js](integration/web.py) | Local player priority, WebGPU and WebGL2, one-time pairing. |
+| Handle a frozen picture | [Recovery](integration/picture_loss.py) | Stop movement, keep the same turn briefly and require fresh input after recovery. |
+| Explore changing routes | [Perception](integration/perception.py) | Spatial observations and bounded replanning at each stop. |
 | Keep moving during inference | [Queue and handoff](integration/continuity.py) · [Rolling refill](integration/lookahead.py) | The game executes while a client thinks ahead. A depleted queue stops safely. |
 | Separate control and video | [Media](docs/media.md) | Unreal transport and compatibility limits. |
 | Interrupt and resume | [Local keyboard](integration/native.py) · [MCP + browser](integration/control.py) | Takeover cancels motion, held keys expire, old commands fail. A spectator gets no steering lease. |

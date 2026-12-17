@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; connect-src ws://127.0.0.1:*; style-src 'unsafe-inline'; img-src data:">
+<link rel="icon" href="data:,">
+<title>Dusk Dispatch</title>
+<style>
+  :root { color-scheme: dark; font: 14px/1.5 system-ui,sans-serif; color: #fff5e3; background: #10152b }
+  body { margin: 0; height: 100dvh; overflow: hidden }
+  canvas { position: absolute; inset: 0; z-index: -1; display: block }
+  header, footer { position: absolute; left: 3%; right: 3%; display: flex; justify-content: space-between; align-items: center; gap: 12px }
+  header { top: 4% } footer { bottom: 4% }
+  h1 { font-size: clamp(20px, 3.2vw, 38px); line-height: 1.15; margin: 0; letter-spacing: -.05em }
+  #objective { font-size: clamp(14px, 1.6vw, 20px); font-weight: 550; color: #ffc386; margin-top: 6px }
+  small, label, .marker, #hint { font: bold 12px/1.45 monospace; text-transform: uppercase; letter-spacing: .075em }
+  small, footer { color: #acbedd } strong, b { color: #fff5e3 }
+  #seat { text-align: right } #driver { color: #75eedc }
+  label { display: inline-block; cursor: pointer; margin-top: 5px; background: #23334d; border: 1px solid #53688b; padding: 7px 12px; border-radius: 6px; color: white }
+  label:hover, label:focus-within { border-color: #75eedc }
+  input { position: absolute; width: 1px; height: 1px; opacity: 0 }
+  #offline { cursor: pointer; background: transparent; color: inherit; border: 0; font: inherit }
+  [hidden] { display: none }
+  .marker, #hint { position: absolute; transform: translate(-50%,-50%); pointer-events: none; text-shadow: 0 2px 3px #11182a }
+  .marker { color: #fed59e } .marker.lit { color: #77f7dd }
+  #hint { top: 75%; left: 50%; text-align: center; background: #11182af0; padding: 8px 14px; border-radius: 6px }
+  #hint:empty { display: none }
+  #meter { color: #75eedc; font-size: 20px; font-variant-numeric: tabular-nums }
+  @media(max-width: 700px) { footer { font-size: 11px } small, .marker, label { font-size: 10px } }
+</style>
+<header>
+  <div><small>Air mail &nbsp; / &nbsp; Shift 01</small><h1>Dusk Dispatch</h1><div id="objective">Starting engine…</div></div>
+  <div id="seat"><small><span id="backend"></span> &nbsp; / &nbsp; <strong id="driver">local</strong></small><br>
+    <label id="choose">Pair game<input id="pair" type="file" disabled></label>
+    <label id="leave" hidden><button id="offline">Disconnect</button></label>
+    <div><small id="goal"></small></div>
+  </div>
+</header>
+<div id="hint" role="status"></div>
+<footer>
+  <div><b>WASD / arrows</b> steer &nbsp; <b>Space</b> transfer &nbsp; <b>Esc</b> pause<br>
+    <b>R</b> return to agent &nbsp; <b>N</b> restart</div>
+  <div><small>Pickups &nbsp; </small><strong id="meter">0 / 2</strong></div>
+</footer>
+<script type="module" src="./game.mjs"></script>
+</html>

@@ -29,18 +29,10 @@ Copy this small, engine-agnostic section into the project's `AGENTS.md` (or its 
 ```md
 ## PlayRelay
 
-Use PlayRelay as the semantic game development and verification interface for this project.
-
-When its MCP tools are available:
-
-- Inspect the running game and choose named actions.
-- Observe state, test legal interactions, reproduce problems and verify fixes.
-- Start with `relay_status`, then inspect `relay_describe`, `relay_observe` and the other available `relay_*` tools.
-- Prefer semantic observations and actions over screenshots, pixel coordinates and timed key presses.
-- Do not stop or replace an existing session without permission.
-- Keep project-specific mechanics in this repository.
-- When PlayRelay is updated, pick up the compatible version at the next safe point and confirm `relay_status.framework`.
-- Never modify a running game just to update PlayRelay.
+Use PlayRelay as this project's semantic game development and verification interface.
+When PlayRelay MCP is available, inspect its current tools and capabilities and use
+the appropriate ones throughout the project. Keep project-specific mechanics in
+this repository and follow the current PlayRelay documentation for setup and updates.
 ```
 
 This gives an agent the default behavior without assuming Unreal, Unity, Godot, Bevy or a browser. MCP supplies the tool schemas; this project instruction tells the agent when to use them.

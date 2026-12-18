@@ -1,5 +1,6 @@
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -10,6 +11,7 @@ from unittest.mock import patch
 
 from playrelay.client import RelayError
 from playrelay.managed import ManagedPlayer
+from playrelay.version import RELEASE
 
 
 class Managed(unittest.TestCase):
@@ -166,6 +168,13 @@ owner.close()
         one = first.call("start")
         two = second.call("start")
         self.assertNotEqual(one, two)
+        self.assertIn("cli", one)
+        self.assertEqual(one["framework"], RELEASE)
+        launcher = subprocess.run(
+            [*shlex.split(one["cli"]), "--version"], capture_output=True, text=True, timeout=5
+        )
+        self.assertEqual(launcher.returncode, 0, launcher.stderr)
+        self.assertEqual(launcher.stdout.strip(), RELEASE)
         first.close()
         self.assertEqual(second.call("status"), two)
         with self.assertRaises(RelayError):

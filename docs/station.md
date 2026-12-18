@@ -12,7 +12,7 @@ Use one private broker while iterating on a trusted development build. The brows
 
 4. Stop **the game launch**, not `preview`. Wait for the page to go offline, then run the same command again. The open page waits for the next game on that broker, even when frame numbering starts over. Take control again explicitly. Stop `preview` with Ctrl+C when finished.
 
-For a native window, replace `--render` with `--window` on a supported adapter. To use an **existing** session rather than start another broker, run `playrelay view` with the path to its `human.json` or `spectator.json`. A spectator can't take control. A separate viewer needs its own invitation. For a trusted tunnel, see [running PlayRelay](running.md).
+For a native window, replace `--render` with `--window` on a supported adapter. To use an **existing** session rather than start another broker, run `playrelay view` with the path to its `human.json` or `spectator.json`. A spectator can't take control. A separate viewer needs its own invitation. For a remote game host, use `--port` plus `--forwarded-port` with an SSH loopback tunnel; see [running PlayRelay](running.md). Do not open the adapter ticket in `view`, and do not use `preview` for an already-started MCP session.
 
 **Keep the link private.** Its fragment is a short-lived credential. The station removes it from the address bar and keeps the browser session only in memory. Refreshing or closing the page loses that session. A different broker needs a new station and link, even on the same port. Never forward the broker or expose the viewer publicly.
 

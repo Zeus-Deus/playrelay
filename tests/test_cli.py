@@ -56,6 +56,17 @@ class CommandLine(unittest.TestCase):
             self.assertNotIn("Traceback", rejected.stderr)
             self.assertEqual(json.loads(rejected.stderr)["error"]["code"], "forbidden")
 
+    def test_viewer_explains_that_an_adapter_ticket_needs_a_role_ticket(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "adapter.json"
+            path.write_text(json.dumps({"role": "player", "port": 1, "v": 1, "token": "0" * 64}))
+            rejected = self.run_cli("view", path)
+            self.assertEqual(rejected.returncode, 1)
+            error = json.loads(rejected.stderr)["error"]
+            self.assertEqual(error["code"], "invalid_ticket")
+            self.assertIn("human.json", error["message"])
+            self.assertIn("spectator.json", error["message"])
+
     def test_forwarded_port_requires_explicit_server_port(self):
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "human.json"

@@ -76,7 +76,9 @@ def main(argv=None) -> int:
     doctor.add_argument(
         "--mcp", action="store_true", help="also initialize a separate stdio host and verify its tools"
     )
-    preview = commands.add_parser("preview", help="hold one private browser station across game launches")
+    preview = commands.add_parser(
+        "preview", help="start a new broker, print one browser URL, then hold its station until interrupted"
+    )
     preview.add_argument("--port", type=int, default=0)
     preview.add_argument("--compose", action="store_true")
     preview.add_argument("--spectator", action="store_true", help="do not offer browser control")
@@ -173,11 +175,13 @@ def main(argv=None) -> int:
             command.add_argument("op")
             command.add_argument("arguments", nargs="?", default="{}", help="JSON object")
         if name == "view":
-            command.add_argument("--port", type=int, default=0)
+            command.add_argument(
+                "--port", type=int, default=0, help="loopback listener port (0 chooses one)"
+            )
             command.add_argument(
                 "--forwarded-port",
                 type=int,
-                help="expected browser loopback port on an existing SSH tunnel",
+                help="browser-visible port on an SSH tunnel; use with an explicit --port",
             )
     args = parser.parse_args(argv)
     try:
@@ -248,6 +252,12 @@ def main(argv=None) -> int:
                 raise RelayError("host_stale", "Reload the PlayRelay MCP connection after updating.")
             client = ManagedPlayer(compose=args.compose)
         else:
+            if args.command == "view" and args.ticket.name == "adapter.json":
+                raise RelayError(
+                    "invalid_ticket",
+                    "An adapter ticket launches the game. Use the sibling human.json or spectator.json "
+                    "with `playrelay view`; the viewer stays running after printing its link.",
+                )
             client = Client(args.ticket)
         if args.command == "tools":
             print(json.dumps(tools_for(client.role), indent=2))

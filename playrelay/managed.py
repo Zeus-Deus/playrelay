@@ -3,6 +3,7 @@
 import json
 import os
 import selectors
+import shlex
 import shutil
 import stat
 import subprocess
@@ -70,6 +71,12 @@ def _installation():
         return None
 
 
+def _cli():
+    if (_BASE / "__main__.py").is_file():
+        return shlex.join((sys.executable, "-IB", str(_BASE)))
+    return shlex.join((sys.executable, "-IB", "-m", "playrelay"))
+
+
 _LOADED = _installation()
 
 
@@ -90,9 +97,13 @@ LIFECYCLE = {
     ),
     "start": _tool(
         "Start or reuse this player's private broker. For a trusted, initialized project, a coding agent "
-        "can launch with this installation's CLI: playrelay run PROJECT --ticket PATH. For a Hermes Git "
-        "install use python3 -IB PLUGIN_DIR run PROJECT --ticket PATH. Managed adapters sync on launch. "
-        "Use the returned adapter_ticket path without reading it. Check status and describe the game. "
+        "can launch with this installation's CLI; use the cli field from relay_status rather than an unrelated "
+        "playrelay on PATH, then run `run PROJECT --ticket PATH`. Managed adapters sync on launch. "
+        "Use the returned adapter_ticket path without reading it. After the game is attached, a browser link "
+        "uses the sibling human.json or spectator.json with this installation's `view` command; view is persistent and does not "
+        "exit. Do not use preview for an already-started session because preview creates a separate broker. "
+        "For a browser on another machine, create a loopback SSH tunnel and use view with --port and "
+        "--forwarded-port; do not expose the station publicly. Check status and describe the game. "
         "Only when explicitly requested, backend=compose starts the bundled Docker Compose broker instead."
     ),
     "stop": _tool(
@@ -315,6 +326,7 @@ class ManagedPlayer:
         status = {
             **self._owner,
             "framework": RELEASE,
+            "cli": _cli(),
             "backend": self.backend,
             "running": False,
             "attached": False,

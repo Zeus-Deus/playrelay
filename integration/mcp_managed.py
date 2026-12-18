@@ -86,6 +86,7 @@ async def lifecycle(*flags):
             "session_id",
             "label",
             "owner_pid",
+            "cli",
         }:
             raise AssertionError("unexpected session disclosure")
         await call(session, "describe", error="no_game")

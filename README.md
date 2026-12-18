@@ -22,6 +22,18 @@ Check `hermes plugins list` for **playrelay · enabled**. Without dependency app
 
 **Verify setup.** In a fresh session, find `relay_pursue` and `relay_sessions`. Call `relay_status`. If idle, call `relay_start`, check for `running: true` and `attached: false`, then call `relay_stop` and confirm `running: false`. Don't stop an existing session. [If a chat can't see the tools](docs/running.md#missing-tools), `playrelay doctor --mcp` checks a separate host without touching the live one.
 
+## Add PlayRelay to a project
+
+Copy this small, engine-agnostic section into the project's `AGENTS.md` (or its equivalent project instructions):
+
+```md
+## PlayRelay
+
+Use PlayRelay as the semantic game development and verification interface for this project. When its MCP tools are available, use them to inspect the running game, choose named actions, observe state, test legal interactions, reproduce problems and verify fixes. Start with `relay_status`; then inspect `relay_describe`, `relay_observe` and the other available `relay_*` tools. Prefer semantic observations and actions over screenshots, pixel coordinates and timed key presses. Do not stop or replace an existing session without permission. Keep project-specific mechanics in this repository. When PlayRelay is updated, pick up the compatible version at the next safe point and confirm `relay_status.framework`; never modify a running game just to update it.
+```
+
+This gives an agent the default behavior without assuming Unreal, Unity, Godot, Bevy or a browser. MCP supplies the tool schemas; this project instruction tells the agent when to use them.
+
 ## Connect a game
 
 **Already using a bridge?** Start with `playrelay migrate ./MyGame`. It compares local files without changing them. For an existing browser game, use the [JavaScript and TypeScript SDK](docs/web.md) instead of `init`. The browser renders the game locally; PlayRelay carries actions and observations, not pixels.

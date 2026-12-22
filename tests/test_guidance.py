@@ -74,7 +74,12 @@ class NextStep(unittest.TestCase):
     def test_project_instructions_define_when_and_what_counts(self):
         readme = (Path(__file__).resolve().parents[1] / "README.md").read_text()
         section = re.search(r"```md\n## PlayRelay\n(.*?)```", readme, re.S)[1]
-        for phrase in ("before calling it done", "as a player", "not a play-test"):
+        for phrase in (
+            "before you report it as working",
+            "as a player",
+            "don't replace playing",
+            "Never stop, wait or ask the user",
+        ):
             self.assertIn(phrase, " ".join(section.split()))
 
 

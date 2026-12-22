@@ -29,13 +29,14 @@ Copy this small, engine-agnostic section into the project's `AGENTS.md` (or its 
 ```md
 ## PlayRelay
 
-Play-test this game through PlayRelay. After changing gameplay, levels, UI or input,
-and before calling it done: call relay_status, run the game and perform the changed
-behaviour as a player. Report what you did and how the game answered.
+PlayRelay lets you play this game as a player. Its tool descriptions explain how.
 
-Screenshots and videos must show that played session. A scripted camera or automation
-run is not a play-test. If PlayRelay cannot do something, say so instead of substituting.
-Call relay_stop when finished. Keep project-specific mechanics in this repository.
+- Play every change a player could notice before you report it as working. Scripted cameras, automated tests and footage don't replace playing.
+- If you find a bug, fix it and play again. If several different fixes fail, note it, do other work and come back to it later.
+- If PlayRelay fails, retry. If it still fails, keep working and try again at your next milestone.
+- Never stop, wait or ask the user because of a PlayRelay problem or a failed test. List what you couldn't play, and why, in your next update.
+- Only play, restart or close this project's game. Leave other games alone.
+- Close the game when you finish playing, to free memory.
 ```
 
 This gives an agent the default behavior without assuming Unreal, Unity, Godot, Bevy or a browser. MCP supplies the tool schemas; this project instruction tells the agent when to use them and what counts as tested. **Already have an older PlayRelay section?** Replace it with this one; the old wording never said when to play.

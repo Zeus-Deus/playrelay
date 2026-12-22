@@ -10,8 +10,12 @@ from pathlib import Path
 from playrelay.director import Director
 from playrelay.media import Media
 from playrelay.version import RELEASE
-from playrelay.wire import REQUEST_LIMIT, RESPONSE_LIMIT, RelayError, decode, encode, result
-from protocol.operations import MAX_CURSOR, ROLES, VERSION, denial
+from playrelay.wire import REQUEST_LIMIT, RESPONSE_LIMIT, RelayError, decode, encode, in_use, result
+from protocol.operations import MAX_CURSOR, ROLES, VERSION, denial, explain
+
+# Launchers and status checks poll these without anyone playing or watching. The inspector
+# role is excluded as well: it belongs to recorders that run for as long as the game does.
+_POLLS = {"observe", "describe", "events", "presence"}
 
 
 async def _adapter_line(reader: asyncio.StreamReader) -> bytes:
@@ -36,14 +40,23 @@ class _Game:
         self.serial = 0
         self.pending: dict[int, asyncio.Future] = {}
         self.cursor = 0
+        self.touched = asyncio.get_running_loop().time()
         self.advanced = asyncio.Event()
         self.waiters = 0
-        self.director = Director(self.call)
+        self.director = Director(self.call, self.touch)
         self.frame: dict | None = None
         self.frame_time = 0.0
         self.media: Media | None = None
 
-    async def call(self, role: str, op: str, args: dict) -> dict:
+    def touch(self):
+        self.touched = asyncio.get_running_loop().time()
+
+    def idle(self) -> float:
+        if self.waiters or self.director.running():
+            self.touch()
+        return asyncio.get_running_loop().time() - self.touched
+
+    async def call(self, role: str, op: str, args: dict, patience: float = 5) -> dict:
         if op == "frame":
             if self.media:
                 return result(decode(self.media.latest()))
@@ -63,9 +76,9 @@ class _Game:
                 return {**events, "timed_out": not events.get("events")}
             finally:
                 self.waiters -= 1
-        return await self._request(role, op, args)
+        return await self._request(role, op, args, patience)
 
-    async def _request(self, role: str, op: str, args: dict) -> dict:
+    async def _request(self, role: str, op: str, args: dict, patience: float = 5) -> dict:
         if self.writer.is_closing():
             raise RelayError("disconnected")
         priority = self.director.executing() or op in ("cancel", "takeover", "release", "input")
@@ -78,7 +91,7 @@ class _Game:
         self.pending[serial] = reply
         try:
             self.writer.write(encode(request, REQUEST_LIMIT))
-            return result(await asyncio.wait_for(reply, 5))
+            return result(await asyncio.wait_for(reply, patience))
         except asyncio.TimeoutError:
             self.close()
             raise RelayError("game_timeout", "Game unresponsive; outcome unknown.") from None
@@ -128,7 +141,11 @@ class _Game:
 
 
 class Broker:
-    def __init__(self, directory: str | Path, *, lab: bool = False):
+    def __init__(self, directory: str | Path, *, lab: bool = False, idle: float = 0):
+        if lab and idle:
+            raise RelayError("invalid_arguments", "A lab session is never released for being idle.")
+        self._idle = idle
+        self._reaper: asyncio.Task | None = None
         self.directory = Path(directory)
         self.lab = lab
         self._server: asyncio.AbstractServer | None = None
@@ -167,6 +184,8 @@ class Broker:
                 data = encode({"v": VERSION, "role": role, "port": port, "token": token})
                 self._create(f"{role}.json", data)
                 self._tokens[token] = role
+            if self._idle:
+                self._reaper = asyncio.create_task(self._reap())
         except BaseException:
             if self._server is None:
                 with suppress(OSError):
@@ -181,6 +200,9 @@ class Broker:
         if not server:
             return
         server.close()
+        if self._reaper:
+            self._reaper.cancel()
+            await asyncio.gather(self._reaper, return_exceptions=True)
         for task, writer in self._tasks.items():
             writer.transport.abort()
             task.cancel()
@@ -194,6 +216,24 @@ class Broker:
         self._tokens.clear()
         with suppress(OSError):
             self.directory.rmdir()
+
+    async def _reap(self):
+        """Detach a game nobody uses. Tickets stay valid, and the game decides whether to exit."""
+        while True:
+            await asyncio.sleep(min(self._idle / 4, 5))
+            game = self._game
+            if not game or game.writer.is_closing() or game.idle() < self._idle:
+                continue
+            try:
+                # A local keyboard never reaches the broker. Ask the game who is driving, and
+                # give it time: a blocking level load must not count as a lost connection.
+                view = await game.call("spectator", "observe", {}, patience=60)
+            except RelayError:
+                continue
+            if in_use(view):
+                game.touch()
+            elif game.idle() >= self._idle:
+                game.close()
 
     def _accept(self, reader, writer):
         if not self._server or len(self._tasks) >= 64:
@@ -248,9 +288,17 @@ class Broker:
                     return
                 rejected = denial(role, op, args)
                 if rejected:
-                    raise RelayError(rejected)
+                    raise RelayError(rejected, explain(op, args) if rejected == "invalid_arguments" else "")
                 if not self._game:
                     raise RelayError("no_game", details={"framework": RELEASE})
+                if op == "presence":
+                    response = encode({"v": VERSION, "result": {"idle_s": int(self._game.idle())}})
+                    writer.write(response)
+                    await asyncio.wait_for(writer.drain(), 2)
+                    return
+                used = role != "inspector" and op not in _POLLS
+                if used:
+                    self._game.touch()
                 if op == "frame" and media:
                     await media.serve(writer)
                     return
@@ -259,7 +307,12 @@ class Broker:
                     if args["attachment"] != game.attachment:
                         raise RelayError("stale_attachment")
                     args = {key: value for key, value in args.items() if key != "attachment"}
-                payload = await game.director.call(role, op, args)
+                try:
+                    payload = await game.director.call(role, op, args)
+                finally:
+                    # A long wait counts until it ends, not from when it began.
+                    if used:
+                        game.touch()
                 if op == "profile" and game.media:
                     payload = {**payload, "delivery": game.media.health()}
                 if op == "describe" and role in ("human", "spectator"):

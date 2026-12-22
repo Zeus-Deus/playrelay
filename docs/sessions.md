@@ -2,7 +2,7 @@
 
 ## Sharing a GPU on Linux
 
-Rendered project launches are supported on Linux only. A job marked `settling` is waiting for an earlier launch to finish building and attach, or for an external command's startup interval. Budget for that build time when setting the queue timeout. A memory check is optional; the slot limit applies either way.
+Rendered project launches are supported on Linux only. A job marked `settling` is waiting for an earlier launch to finish building and attach, or for an external command's startup interval. Budget for that build time when setting the queue timeout. Free GPU memory is checked too where it can be read; the slot limit applies either way.
 
 `run --render` and `run --window` reserve a slot **before** editing the project, building or starting a broker. Two jobs can run by default. More wait in arrival order for up to five minutes. A running job never gets kicked out. The limit is the lowest one requested by the incoming job or any current holder. For example, start a demanding game with `--gpu-slots 1` for exclusive use among cooperating launchers. Headless `run` bypasses admission.
 
@@ -16,9 +16,24 @@ Use the last form for a **foreground command that owns its renderer**, such as a
 
 While waiting, stderr reports position, reason, elapsed time and deadline in JSON. `eta_s` is null: a player may stay indefinitely. `relay_sessions` and `playrelay sessions` also show aggregate `render_queue` occupancy when active. These counts do not give access to another player's commands, tickets or saves. A `gpu_timeout` means the game never started. A stopped process loses its place; the next admission cleans up dead reservations.
 
-On a host with one NVIDIA GPU, `--gpu-min-free-mib N` (`gpu --min-free-mib N`) additionally requires `nvidia-smi` to report at least N MiB free. Only the front waiter probes, after earlier admitted games have connected or external commands have had three seconds to start. An unreadable or ambiguous device fails this optional check. This is a sample, not a memory reservation. Builds, textures loaded later, other applications and unrelated renderers can still exhaust memory. The queue does not change graphics settings or schedule GPU kernels.
+On a host with one NVIDIA GPU, a rendered `run` also waits until `nvidia-smi` reports 4096 MiB free, or half the card if that is less. It asks for that much again for each earlier launch still starting, so on a small card the second launch waits until the first has connected. Hosts without one readable NVIDIA device skip this. Set your own floor with `--gpu-min-free-mib N`, or `0` to turn it off. An explicit floor waits for earlier launches to settle and fails on an unreadable device. The `gpu` wrapper checks memory only with `--min-free-mib N`. Only the front waiter probes. This is a sample, not a memory reservation. Builds, textures loaded later, other applications and unrelated renderers can still exhaust memory. The queue does not change graphics settings or schedule GPU kernels.
 
 Coordination uses short directory locks and per-job files in the same private `XDG_RUNTIME_DIR` and PID namespace. If unset, the default is the user's Linux runtime directory, falling back to a private cache. To coordinate different runtime directories, set `PLAYRELAY_GPU_DIR` to the same existing local, absolute, owner-only directory in each launcher and status client. Separate hosts, users, PID namespaces and unwrapped commands don't coordinate. Keep a single directory per GPU pool. No daemon or project registry is needed.
+
+## Release a game nobody uses
+
+A running game keeps its GPU memory and RAM even when no one plays. By default PlayRelay never closes it for you. Choose a limit when you start one:
+
+```sh
+playrelay run ./MyGame --render --ticket "$TICKET" --idle-exit 1800   # stop this game after 30 unused minutes
+playrelay broker "$SESSION/seat" --idle-detach 1800                   # for a stack that starts its own broker
+```
+
+`--idle-exit` stops the game and leaves a `--ticket` broker running, so you can launch again with the same ticket. `--idle-detach` only disconnects. The memory is freed if the game exits on disconnect, as `-PlayRelayExitOnDisconnect` does in Unreal. Unsaved progress is lost in both cases. Both accept 60 seconds to 7 days.
+
+**What counts as use:** player actions, plans, waits and surveys, a human driver in the browser or at the game's own keyboard, a movement still in progress, and watching video or listening. Reading `observe`, `describe`, `events`, status or the session list does not, and neither does `--diagnostics` recording. `idle_s` in `relay_status` and `relay_sessions` shows the time since the last use. Standalone brokers are not listed, so give them a limit.
+
+On Linux a game also stops when its launcher is killed or its terminal closes. Use `nohup` to keep a launch after closing the terminal. Engine helpers can hold the project lock for a few more seconds. If it is killed during a build, the compilers finish that build first.
 
 ## Finding a session
 

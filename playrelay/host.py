@@ -12,7 +12,7 @@ from contextlib import closing, suppress
 from pathlib import Path
 
 from playrelay.client import RelayError
-from playrelay.managed import LIFECYCLE, RECOVERY, ManagedPlayer, _load_role
+from playrelay.managed import BUILD, LIFECYCLE, RECOVERY, ManagedPlayer, _load_role
 from playrelay.version import RELEASE
 from playrelay.viewer import serve
 from protocol.operations import tools_for
@@ -151,6 +151,7 @@ def doctor(args):
     expected = sorted("relay_" + op for op in set(tools_for("player")) | LIFECYCLE.keys())
     report = {
         "framework": RELEASE,
+        "build": BUILD,
         "tools": expected,
         "chat": "unverified",
         "stdio": "not_checked",

@@ -111,7 +111,7 @@ Check the tunnel succeeded **before** opening the exact invitation on the browse
 
 ## Continue in the same chat after an update
 
-`relay_status.framework` identifies the loaded host, not the files now on disk. A managed host that detects replaced or missing runtime files adds `reload_required: true` and `next` to status. Even a same-version replacement can trigger this. `relay_start` then refuses with `reload_required` **before** launching another broker. The host does not load the replacement into itself. Existing player operations, `relay_sessions` and explicit `relay_stop` still work. Hosts from before this check may instead report `start_failed` or `host_stale`; compare `framework` with the installed CLI's `--version`.
+`relay_status.framework` identifies the loaded host, not the files now on disk. `build` identifies its exact Python code: two installs with the same version but different builds are not the same. A managed host that detects replaced or missing runtime files adds `reload_required: true` and `next` to status. Even a same-version replacement can trigger this. `relay_start` then refuses with `reload_required` **before** launching another broker. The host does not load the replacement into itself. Existing player operations, `relay_sessions` and explicit `relay_stop` still work. Hosts from before this check may instead report `start_failed` or `host_stale`; compare `framework` with the installed CLI's `--version`.
 
 **Already playing?** Keep the original MCP connection and game launcher open. Use the existing player tools if visible. Don't stop the broker, reconnect, or run the game again just to refresh tools. Closing the owner can end the game.
 

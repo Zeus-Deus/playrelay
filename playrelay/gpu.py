@@ -39,9 +39,11 @@ def options(parser, prefix=""):
         f"--{prefix}min-free-mib",
         dest="min_free_mib",
         type=int,
-        default=0,
-        help="also require this much free GPU memory (single NVIDIA GPU)",
+        default=None if prefix else 0,
+        help="require this much free GPU memory on a single NVIDIA GPU; 0 disables"
+        + (" (default: 4096 or half the card, whichever is less)" if prefix else " (default 0)"),
     )
+    parser.set_defaults(memory_flag=f"--{prefix}min-free-mib")
 
 
 def register(commands):
@@ -118,7 +120,7 @@ def _started(pid):
 
 def _snapshot(directory, *, reap=True):
     waiting, active = [], []
-    settling = False
+    settling = 0
     # A dup of the lock descriptor shares its directory cursor. Start a new
     # enumeration even if the previous scan reached EOF before a rename.
     scan = os.open(".", os.O_RDONLY | os.O_DIRECTORY, dir_fd=directory)
@@ -158,7 +160,7 @@ def _snapshot(directory, *, reap=True):
             else:
                 active.append(int(row[3]))
                 if row[1] == "s" or (row[1] == "x" and time.monotonic_ns() - int(row[6]) < 3_000_000_000):
-                    settling = True
+                    settling += 1
         finally:
             os.close(fd)
     return (
@@ -172,18 +174,20 @@ def _snapshot(directory, *, reap=True):
     )
 
 
-def _free(timeout):
+def _memory(timeout):
+    """Free and total MiB, or None without exactly one readable NVIDIA device."""
     try:
         value = subprocess.check_output(
-            ["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+            ["nvidia-smi", "--query-gpu=memory.free,memory.total", "--format=csv,noheader,nounits"],
             stderr=subprocess.DEVNULL,
             timeout=timeout,
-        ).strip()
-        if value.isdigit():
-            return int(value)
+        )
+        free, total = map(int, value.split(b","))
+        if 0 <= free <= total:
+            return free, total
     except (OSError, subprocess.SubprocessError, ValueError):
         pass
-    raise RelayError("gpu_unknown", "The optional memory check requires one readable NVIDIA device.")
+    return None
 
 
 def _wait(directory, name, args, start):
@@ -191,6 +195,9 @@ def _wait(directory, name, args, start):
     previous = None
     last_notice = start
     free = None
+    # Unset means automatic: skip hosts that cannot be read, scale down for small cards.
+    automatic = args.min_free_mib is None
+    floor = args.min_free_mib or 0
     while True:
         with _locked(directory):
             queue, settling, state = _snapshot(directory)
@@ -199,16 +206,18 @@ def _wait(directory, name, args, start):
             position = queue.index(name) + 1
             limit = min(state["limit"] or args.slots, args.slots)
             now = time.monotonic()
+            # A job still starting has not allocated yet. Leave room for it as well.
+            needed = floor * (1 + settling) if automatic else floor
             if position != 1:
                 reason = "fifo"
             elif state["running"] >= limit:
                 reason = "slots"
-            elif args.min_free_mib and settling:
+            elif floor and settling and not automatic:
                 reason = "settling"
-            elif args.min_free_mib and free is None:
+            elif (floor or automatic) and free is None:
                 reason = "probe"
-            elif free is not None and free < args.min_free_mib:
-                reason = "memory"
+            elif free is not None and free < needed:
+                reason = "memory" if free < floor else "settling"
             else:
                 reason = None
             if not reason and (now < deadline or not args.wait and previous is None):
@@ -217,7 +226,15 @@ def _wait(directory, name, args, start):
                 return admitted
         if reason == "probe" and (not args.wait or now < deadline):
             # Only the FIFO head can probe. Never hold the mutex during a driver call.
-            free = _free(min(2, max(0.2, deadline - now)) if args.wait else 2)
+            reading = _memory(min(2, max(0.2, deadline - now)) if args.wait else 2)
+            if reading:
+                free, total = reading
+                if automatic:
+                    floor = min(4096, total // 2)
+            elif automatic:
+                automatic, floor = False, 0
+            else:
+                raise RelayError("gpu_unknown", "The memory check requires one readable NVIDIA device.")
             continue
         notice = {
             **state,
@@ -225,14 +242,24 @@ def _wait(directory, name, args, start):
             "reason": reason or "deadline",
             "limit": limit,
             "free_mib": free,
+            "needed_mib": needed,
             "elapsed_s": int(now - start),
             "timeout_s": args.wait,
             "eta_s": None,
         }
         if now >= deadline:
-            raise RelayError(
-                "gpu_timeout", "No job started. Retry later or increase the queue wait.", notice
-            )
+            message = "No job started. Retry later or increase the queue wait."
+            if reason == "memory":
+                message = (
+                    f"No job started: {free} MiB of GPU memory is free and {needed} MiB is needed. "
+                    f"Stop a game you no longer use, or lower {args.memory_flag}."
+                )
+            elif reason == "settling":
+                message = (
+                    "No job started: an earlier launch is still starting and has not taken its GPU memory "
+                    f"yet. Retry later, increase the queue wait, or lower {args.memory_flag}."
+                )
+            raise RelayError("gpu_timeout", message, notice)
         if previous != (position, reason) or now - last_notice >= 10:
             print(json.dumps(notice), file=sys.stderr, flush=True)
             previous = position, reason
@@ -263,7 +290,7 @@ class Slot:
 
 @contextmanager
 def reserve(args):
-    if not (1 <= args.slots <= 64 and 0 <= args.wait <= 86400 and 0 <= args.min_free_mib <= 1048576):
+    if not (1 <= args.slots <= 64 and 0 <= args.wait <= 86400 and 0 <= (args.min_free_mib or 0) <= 1048576):
         raise RelayError(
             "invalid_arguments",
             "Use 1–64 slots, 0–86400 seconds and a nonnegative MiB floor up to 1048576.",

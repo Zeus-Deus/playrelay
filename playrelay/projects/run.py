@@ -23,10 +23,28 @@ from playrelay.projects.files import exclusive
 from playrelay.projects.launch import plan, validate_mode
 from playrelay.projects.updates import recover, transition
 from playrelay.version import RELEASE
+from playrelay.wire import in_use
+
+# Runs between fork and the real program, which keeps this PID. The kernel then stops that
+# program if the launcher dies without cleaning up, so a crash cannot leave a game behind.
+# This covers the direct child only: compilers started by a build script finish on their own.
+_BOUND = """
+import os, signal, sys
+try:
+    import ctypes
+    ctypes.CDLL(None).prctl(1, signal.SIGTERM)
+except Exception:
+    pass  # Best effort. The launcher's own cleanup does not depend on it.
+if os.getppid() != int(sys.argv[1]):
+    sys.exit(1)
+os.execvp(sys.argv[2], sys.argv[2:])
+"""
 
 
 @contextmanager
 def _child(command, cwd, *, stdio=False, output=None, errors=None, lease=None, slot=None):
+    if sys.platform == "linux":
+        command = [sys.executable, "-IBS", "-c", _BOUND, str(os.getpid()), *command]
     with subprocess.Popen(
         command,
         cwd=cwd,
@@ -199,7 +217,9 @@ def check_media(viewer, *, video, audio, deadline):
     return checks
 
 
-def _wait(game, client, ticket, stdio):
+def _wait(game, client, ticket, stdio, *, viewer=None, idle=0):
+    """Return the unused time in seconds when that ends the launch, otherwise None."""
+    used = time.monotonic()
     with ExitStack() as stack:
         server = None
         if stdio:
@@ -223,8 +243,15 @@ def _wait(game, client, ticket, stdio):
             if not ticket.exists():
                 return
             try:
-                client.call("observe")
+                if in_use(client.call("observe")):
+                    used = time.monotonic()
                 missing_since = None
+                if idle and time.monotonic() - used >= idle:
+                    with suppress(RelayError):
+                        unused = viewer.call("presence")["idle_s"]
+                        if unused >= idle:
+                            return unused
+                        used = time.monotonic() - unused
             except RelayError as exc:
                 if not ticket.exists() or game.poll() == 0:
                     return
@@ -250,6 +277,9 @@ def _wait(game, client, ticket, stdio):
 def launch(options, ready):
     if not 1 <= options.startup <= 3600:
         raise RelayError("invalid_arguments", "--startup must be between 1 and 3600 seconds.")
+    idle = getattr(options, "idle_exit", None) or 0
+    if idle and not 60 <= idle <= 604800:
+        raise RelayError("invalid_arguments", "--idle-exit must be between 60 seconds and 7 days.")
     project = detect(options.project)
     validate_mode(project, options)
     with ExitStack() as stack:
@@ -349,7 +379,15 @@ def launch(options, ready):
             print(json.dumps(info), flush=True)
         ready()
         if not options.check:
-            _wait(game, client, ticket, options.mcp)
+            viewer = Client(ticket.with_name("spectator.json")) if idle else None
+            unused = _wait(game, client, ticket, options.mcp, viewer=viewer, idle=idle)
+            if unused is not None:
+                notice = {
+                    "stopped": "idle",
+                    "idle_s": unused,
+                    "next": "Run the same command to play again.",
+                }
+                print(json.dumps(notice), file=sys.stderr, flush=True)
         if not options.ticket:
             owner.close()
         if not ticket.exists():
@@ -368,13 +406,20 @@ def run(options):
     def interrupted(signum, _):
         nonlocal code
         code = 128 + signum
+        # A closing terminal can signal twice. Let the first cleanup finish.
+        for handled in previous:
+            signal.signal(handled, signal.SIG_IGN)
         raise KeyboardInterrupt
 
-    previous = signal.signal(signal.SIGTERM, interrupted)
+    previous = {signal.SIGTERM: signal.signal(signal.SIGTERM, interrupted)}
+    # A closed terminal must clean up too, unless the caller chose nohup.
+    if hasattr(signal, "SIGHUP") and signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:
+        previous[signal.SIGHUP] = signal.signal(signal.SIGHUP, interrupted)
     try:
         launch(options, ready)
         return 0
     except KeyboardInterrupt:
         return 0 if started else code
     finally:
-        signal.signal(signal.SIGTERM, previous)
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)

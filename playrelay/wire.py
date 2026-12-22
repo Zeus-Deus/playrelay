@@ -72,6 +72,11 @@ def encode(message: dict, limit: int = RESPONSE_LIMIT) -> bytes:
     return line
 
 
+def in_use(view: dict) -> bool:
+    """The game's own evidence of use, which can never reach a broker: local input or a moving goal."""
+    return view.get("driver", "agent") != "agent" or bool(view.get("goal"))
+
+
 def result(reply: dict) -> dict:
     if "error" not in reply and isinstance(reply.get("result"), dict):
         return reply["result"]

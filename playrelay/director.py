@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 
 from playrelay import contracts
 from playrelay.wire import RelayError
-from protocol.operations import MAX_CURSOR, denial
+from protocol.operations import MAX_CURSOR, denial, explain
 
 
 def _visible(view):
@@ -339,8 +339,9 @@ class _Plan:
 
 
 class Director:
-    def __init__(self, request):
+    def __init__(self, request, ended=None):
         self.request = request
+        self._ended = ended
         self._active: _Plan | None = None
         self._workers = set()
         self._lock = asyncio.Lock()
@@ -355,6 +356,15 @@ class Director:
         self._seen.clear()
         self._survey = _Survey()
         self._generation = None
+
+    def track(self, worker):
+        self._workers.add(worker)
+        worker.add_done_callback(self._workers.discard)
+        if self._ended:
+            worker.add_done_callback(lambda _: self._ended())
+
+    def running(self):
+        return self._active is not None and not self._active.ended.is_set()
 
     def executing(self):
         return asyncio.current_task() in self._workers
@@ -423,7 +433,7 @@ class Director:
 
     async def call(self, role, op, args):
         if code := denial(role, op, args):
-            raise RelayError(code)
+            raise RelayError(code, explain(op, args) if code == "invalid_arguments" else "")
         try:
             return await self._dispatch(role, op, args)
         except (KeyError, AttributeError, IndexError, TypeError, ValueError):
@@ -510,8 +520,7 @@ class Director:
                 _fresh(view)
             self._active = plan
             worker = asyncio.create_task(self._run(plan, view.get("tick"), view.get("seq")))
-            self._workers.add(worker)
-            worker.add_done_callback(self._workers.discard)
+            self.track(worker)
             return plan.report()
 
     async def _validate_actions(self, args):
@@ -590,6 +599,7 @@ class Director:
                         "not_visible",
                         "lost_target",
                         "target_lost",
+                        "out_of_view",
                         "route_blocked",
                         "movement_disabled",
                         "interrupted",

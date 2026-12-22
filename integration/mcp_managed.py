@@ -78,6 +78,8 @@ async def lifecycle(*flags):
             raise AssertionError("invalid or privileged session")
         if set(first) != {
             "framework",
+            "build",
+            "next",
             "running",
             "backend",
             "attached",

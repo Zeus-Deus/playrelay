@@ -2,6 +2,12 @@
 
 These are local results on Linux x86-64, not hosted CI results. Run the [build steps](running.md) first. Use a new private `RUN` directory for each batch. Run the native keyboard check in a private desktop, not against another person's active window.
 
+## Low targets, unused games and launcher loss · 0.5.1
+
+- `tests/fixtures/unreal/framing.py` ran on Unreal 5.9.0 with NullRHI. The 0.5.0 adapter lost a floor-level target beside the path. The new one reached and used it. With camera pitch limited to five degrees it refused with `out_of_view` instead of claiming arrival. The other Latch checks passed on the same build.
+- In a private copy of a first-person game, 0.5.0 lost a candle on both approaches from inside the hall and 0.5.1 reached it on both. This is headless movement, not a rendered comparison. Neither version climbs a blocked stair.
+- A live Latch game with `--idle-exit 60` stopped 61 seconds after its last action, not 60 seconds after launch. It also stopped after its launcher was killed, after a hangup and when a standalone broker reached `--idle-detach 60`. Memory use was not measured in these headless runs.
+
 ## Browser-native play and stream recovery · 0.5
 
 - [Dusk Dispatch](web.md#qualification) completed delivery through MCP on Three.js r180 with Chromium 160, on WebGPU (SwiftShader) and WebGL2. The check verifies the courier in two rendered locations, the shared seat contract, keyboard interruption, pause, handback and restart. This is scripted gameplay, not model-led exploration. No hardware-WebGPU performance claim.

@@ -1,5 +1,6 @@
 #include "LatchMode.h"
 
+#include "Camera/PlayerCameraManager.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
@@ -84,6 +85,15 @@ void ALatchMode::BeginPlay()
     Door(600, -200, TEXT("PlayRelay:hidden"))->SetActorHiddenInGame(true);
     Door(-500, 0, TEXT("PlayRelay:behind"));
     Door(600, 300, nullptr);
+    if (FParse::Param(FCommandLine::Get(), TEXT("LatchLow")))
+    {
+        // On the floor and off to one side: leaves a level view well before it is within reach.
+        auto* Gem = Door(500, 350, TEXT("PlayRelay:gem"));
+        Gem->SetActorScale3D(FVector(.3));
+        Gem->SetActorLocation(Pawn->GetActorLocation() + FVector(500, 350, -65));
+        if (FParse::Param(FCommandLine::Get(), TEXT("LatchStiff")))
+            PC->PlayerCameraManager->ViewPitchMin = -5;
+    }
     UE_LOG(LogTemp, Display, TEXT("Latch: ready"));
 }
 

@@ -240,5 +240,50 @@
       "addons/playrelay/link.gd": "673a05c004c46122f0888a1516b836ee5eb9284d8ba3228ce7a0e0a28e3d2861",
       "addons/playrelay/seat.gd": "0d5e4ee229fffac1fbff0f98a71bc2fcf7ae93cc12501437c7969103859d02fa"
     }
+  },
+  "0.5.1": {
+    "protocol": 1,
+    "unreal": {
+      "Plugins/PlayRelay/PlayRelay.uplugin": "950433460977457c6e075bd692e546f9e18d0e1002d0d43495ac64d6cb184694",
+      "Plugins/PlayRelay/Source/PlayRelay/Private/PlayRelay.cpp": "db50e8b25e862f771b33e68640e3bd4300518d17030c9422ffe89c51cceef311",
+      "Plugins/PlayRelay/Source/PlayRelay/Private/PlayRelayModule.cpp": "16861ff8b3d7309e2f53ab0a3f18e1994e64e7bb109ba5b07e22d23c6210edf2",
+      "Plugins/PlayRelay/Source/PlayRelay/Private/PlayRelayPawn.cpp": "5bc0476ce6e88751ea33a08e7a03db2658dc153d7f7efa56bee347ee3156819a",
+      "Plugins/PlayRelay/Source/PlayRelay/Private/RelayAudio.cpp": "e6c8680df0523f01f4b7e2a0ab007c0f929ed047cd6de6e6ed19833e78f1a505",
+      "Plugins/PlayRelay/Source/PlayRelay/Private/RelayChannel.cpp": "5709f75e3791b20f735500fbd1291170ebcc6e45cc2a80cfee051c829a577597",
+      "Plugins/PlayRelay/Source/PlayRelay/Private/RelayEvents.cpp": "5cb69bdc8cf31a3f7d5294ae4547412cf31d1a26d9b2af97e933880efa946798",
+      "Plugins/PlayRelay/Source/PlayRelay/Private/RelayFirstPerson.cpp": "e352934069440f947126f25a65578ff46ee37a99e594ac4db1b7f1c221f68560",
+      "Plugins/PlayRelay/Source/PlayRelay/Private/RelayLab.cpp": "3ab15b8c9aad756b556a051bbad1b0b85075b1a47d15124ea5786c6720aea3c1",
+      "Plugins/PlayRelay/Source/PlayRelay/Private/RelayMechanics.cpp": "1addb79cf8dc1a8dbdb98715ab2fb5f6a486eea7328e2f7b8540339dda27011d",
+      "Plugins/PlayRelay/Source/PlayRelay/Private/RelayRoute.cpp": "8b02ae17f14e67b87a47602c9b6fc75e38499eb4358060c0d19998d09c381159",
+      "Plugins/PlayRelay/Source/PlayRelay/Private/RelayTargets.cpp": "03b6d3d34b52b83998dc0bc6611e3ffa067b9634ccf4f968d55f5e5da0e97604",
+      "Plugins/PlayRelay/Source/PlayRelay/Private/RelayVideo.cpp": "7c7bce6000090dee0474eec48634beb10c887927eae29788179706a4bebba668",
+      "Plugins/PlayRelay/Source/PlayRelay/Private/RelayAudio.h": "adeb744af8fa7ffa903198034a8d8b5e8572243a7c786dcd0a2beac5ad2ffedb",
+      "Plugins/PlayRelay/Source/PlayRelay/Private/RelayChannel.h": "7c4cc99f210279299290397e65a7068e1e3e099e8bf1087292ed06106c0bccea",
+      "Plugins/PlayRelay/Source/PlayRelay/Private/RelayEvents.h": "e39187a6d51d7826ff031e9739c48c6980b434a23b1b895e842bd1c37a724e5f",
+      "Plugins/PlayRelay/Source/PlayRelay/Private/RelayLab.h": "0bcf3b3d1a15b57e33bfdd196d8655d220a3da8a3ada05cc6df83072ba576ef0",
+      "Plugins/PlayRelay/Source/PlayRelay/Private/RelayMechanics.h": "f835a277b399e7136ba4241230ab32ce3b3d3479c9b4e9db35de8d8eb41e3668",
+      "Plugins/PlayRelay/Source/PlayRelay/Private/RelayProfile.h": "eb1e0a9dd29b8c0aeb7c64a804bbb5e5bd6c2dd97095383bc3143a93aff4fbaa",
+      "Plugins/PlayRelay/Source/PlayRelay/Private/RelayRoute.h": "39cedec3547d136f6fb081842180a795094e9f5e28f403d15d8dfa5f500c9639",
+      "Plugins/PlayRelay/Source/PlayRelay/Private/RelayTargets.h": "0850f0db5ef3a635651f48d1c78a50cb1e402c41f4ed551f9561307e2124a304",
+      "Plugins/PlayRelay/Source/PlayRelay/Private/RelayVideo.h": "71e882d0d6bd782204071977dad12e20a58090af2da252cfeb70a227012b817a",
+      "Plugins/PlayRelay/Source/PlayRelay/Public/PlayRelay.h": "650a46631f80f459868936ba9d624820f81834d8613449766eca641cd2c4b76d",
+      "Plugins/PlayRelay/Source/PlayRelay/Public/PlayRelayPawn.h": "be1a4223d9fa7d5d2b3602e47d064cde8e826e0f3df04a9b276975f35943fe4f",
+      "Plugins/PlayRelay/Source/PlayRelay/Public/PlayRelaySimulation.h": "63668dfc2d377a439b3e15e4a4acac6876ed5d47ee93c44f033f2e076d53bd44",
+      "Plugins/PlayRelay/Source/PlayRelay/PlayRelay.Build.cs": "e1a007119f049e65ea116f26c677d2c750891f876c3243e62f8a81247525753e"
+    },
+    "bevy": {
+      ".playrelay/adapter/Cargo.toml": "57dc5d1bdf47afc6ba2428d94469992926f1af05199c6e7ad159137f104602d8",
+      ".playrelay/adapter/src/lib.rs": "c87ddc335a4a213755c51d3f16c5d3f5a46dfd245bd4e44d470ebf3468b79f85",
+      ".playrelay/adapter/src/operations.rs": "fc000b5b7a367ec8b56c94a549e458521befd85a2f6640bdef41eaf6701ae507",
+      ".playrelay/adapter/src/tests.rs": "9a41a95510abd3af907e290217624125905b3d751c7020d186e82150733f2518",
+      ".playrelay/adapter/src/wire.rs": "92854464e08f25fb8e59bf786f4a4c86ab8df6ad4195f9fff38cca25b479a8e4",
+      ".playrelay/runner/Cargo.toml": "c449802cc129f8f50f8128286bd987dd8c0e3b17651b6028105863d3d91d3f13",
+      ".playrelay/runner/src/main.rs": "1771d114d790564cbe0747c72f79bc89f5fb5bd4a757511a46ef27c5ed0659d6"
+    },
+    "godot": {
+      "addons/playrelay/bridge.gd": "0d916c80748dfec60a517885be9ecb22b797a3f9eaee95ed1fb18c1527eff840",
+      "addons/playrelay/link.gd": "673a05c004c46122f0888a1516b836ee5eb9284d8ba3228ce7a0e0a28e3d2861",
+      "addons/playrelay/seat.gd": "180eef3bc60709193ab569b5430b741ab765e07ed999e52bac1c8337eaefa3c0"
+    }
   }
 }

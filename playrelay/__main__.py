@@ -13,7 +13,7 @@ from playrelay.version import RELEASE
 from protocol.operations import tools_for
 
 
-async def _run_broker(session: Path, lab: bool, parent: bool = False):
+async def _run_broker(session: Path, lab: bool, parent: bool = False, idle: int = 0):
     from playrelay.broker import Broker
 
     stop = asyncio.Event()
@@ -23,7 +23,7 @@ async def _run_broker(session: Path, lab: bool, parent: bool = False):
             loop.add_signal_handler(sig, stop.set)
         except NotImplementedError:
             pass
-    broker = Broker(session, lab=lab)
+    broker = Broker(session, lab=lab, idle=idle)
     await broker.start()
     try:
         if parent:
@@ -133,6 +133,13 @@ def main(argv=None) -> int:
     run.add_argument(
         "--startup", type=int, default=180, help="seconds to wait for game attachment after build"
     )
+    run.add_argument(
+        "--idle-exit",
+        type=int,
+        default=0,
+        metavar="SECONDS",
+        help="stop the game after nobody has played or watched it for this long (default: never)",
+    )
     run.add_argument("--log", type=Path, help="new private file for build and game output")
     run.add_argument("--diagnostics", type=Path, help="record private inspector evidence to a new file")
     run.add_argument("--audio", action="store_true", help="opt in to Unreal game audio streaming")
@@ -156,6 +163,13 @@ def main(argv=None) -> int:
     broker = commands.add_parser("broker", help="create a private local session")
     broker.add_argument("session", type=Path, help="new directory for role tickets")
     broker.add_argument("--lab", action="store_true", help="issue a developer ticket for an isolated game")
+    broker.add_argument(
+        "--idle-detach",
+        type=int,
+        default=0,
+        metavar="SECONDS",
+        help="disconnect a game nobody has played or watched for this long (default: never)",
+    )
     broker.add_argument("--parent", action="store_true", help=argparse.SUPPRESS)
     broker.add_argument("--host-release", help=argparse.SUPPRESS)
     manage = commands.add_parser("manage", help="serve player MCP with an on-demand private broker")
@@ -243,7 +257,11 @@ def main(argv=None) -> int:
         if args.command == "broker":
             if args.parent and args.host_release != RELEASE:
                 raise RelayError("host_stale", "Restart the PlayRelay host before creating a broker.")
-            asyncio.run(_run_broker(args.session, args.lab, args.parent))
+            if args.idle_detach and not 60 <= args.idle_detach <= 604800:
+                raise RelayError(
+                    "invalid_arguments", "--idle-detach must be between 60 seconds and 7 days."
+                )
+            asyncio.run(_run_broker(args.session, args.lab, args.parent, args.idle_detach))
             return 0
         if args.command == "manage":
             from playrelay.managed import ManagedPlayer

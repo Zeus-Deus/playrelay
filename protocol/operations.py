@@ -80,8 +80,8 @@ _OPERATIONS = {
     "plan": (
         _PLAYER,
         False,
-        "Queue up to 32 legal player actions. Returns immediately. Approach waits for arrival; use until for "
-        "another completion event. Think ahead: append with the running plan ID and offset=its total step count. "
+        "Queue up to 32 legal player actions. Returns immediately. Approach already waits for arrival. "
+        "Never add until to approach; other actions may use it to wait for a named event. Think ahead: append with the running plan ID and offset=its total step count. "
         "Use progress for outcomes. timeout_ms bounds each event wait. Handoff cancels the queue.",
         _object(
             "lease steps",
@@ -171,6 +171,12 @@ _OPERATIONS = {
         "Read stereo PCM16 game audio after a sample cursor; start at zero.",
         _object("after", after=_CURSOR),
     ),
+    "presence": (
+        ("spectator",),
+        True,
+        "Seconds since anyone played or watched. Answered by the broker, never the game.",
+        _object(""),
+    ),
     "frame": (("spectator", "human"), True, "Read the latest native render as a base64 JPEG.", _object("")),
     "inspect": (
         _DEBUG,
@@ -252,50 +258,76 @@ def tools_for(role: str) -> dict[str, dict]:
     }
 
 
-def _matches(schema: dict, value: object) -> bool:
+def _problem(schema: dict, value: object, path: str = "") -> str:
+    """Empty when valid. Names fields and rules, never the rejected value."""
+    here = f"{path}: " if path else ""
     if schema is _NAME:
-        return (
+        valid = (
             isinstance(value, str)
             and schema["minLength"] <= len(value) <= schema["maxLength"]
             and value.isascii()
             and all(c.isalnum() or c in "_.:-" for c in value)
         )
+        return "" if valid else f"{here}use 1 to 64 letters, digits or _ . : -"
     if "enum" in schema:
-        return value in schema["enum"]
+        return "" if value in schema["enum"] else f"{here}use one of {', '.join(schema['enum'])}"
     if schema["type"] == "integer":
-        return type(value) is int and schema["minimum"] <= value <= schema["maximum"]
+        low, high = schema["minimum"], schema["maximum"]
+        return (
+            ""
+            if type(value) is int and low <= value <= high
+            else f"{here}use an integer from {low} to {high}"
+        )
     if schema["type"] == "object":
+        if not isinstance(value, dict):
+            return f"{here}use an object"
         fields = schema["properties"]
-        return (
-            isinstance(value, dict)
-            and value.keys() <= fields.keys()
-            and all(name in value for name in schema["required"])
-            and all(_matches(fields[key], item) for key, item in value.items())
-        )
-    if schema["type"] == "array":
-        return (
-            isinstance(value, list)
-            and schema.get("minItems", 0) <= len(value) <= schema["maxItems"]
-            and all(_matches(schema["items"], item) for item in value)
-            and (not schema["uniqueItems"] or len(set(value)) == len(value))
-        )
-    return False
+        for key in value:
+            if key not in fields:
+                name = f"field {key}" if valid_name(key) else "field"
+                return f"{here}unknown {name}; allowed: {', '.join(fields) or 'none'}"
+        for key in schema["required"]:
+            if key not in value:
+                return f"{here}missing field {key}"
+        for key, item in value.items():
+            if found := _problem(fields[key], item, f"{path}.{key}" if path else key):
+                return found
+        return ""
+    low, high = schema.get("minItems", 0), schema["maxItems"]
+    if not isinstance(value, list) or not low <= len(value) <= high:
+        return f"{here}use a list of {low} to {high} items"
+    for index, item in enumerate(value):
+        if found := _problem(schema["items"], item, f"{path}[{index}]"):
+            return found
+    if schema["uniqueItems"] and len(set(value)) != len(value):
+        return f"{here}remove repeated items"
+    return ""
 
 
 def valid_name(value):
-    return _matches(_NAME, value)
+    return not _problem(_NAME, value)
+
+
+def explain(op: str, args: object) -> str:
+    """What to fix in a call to a known operation, or an empty string."""
+    if found := _problem(_OPERATIONS[op][3], args):
+        return found
+    if op == "explore" and ("route_action" in args) != ("route_limit" in args):
+        return "use route_action and route_limit together"
+    if op == "plan":
+        if ("append" in args) != ("offset" in args):
+            return "use append and offset together"
+        if "append" in args and "timeout_ms" in args:
+            return "timeout_ms is set when a plan starts; omit it with append"
+        for index, step in enumerate(args["steps"]):
+            if step["action"] == "approach" and "target" not in step:
+                return f"steps[{index}]: approach needs a target"
+            if step["action"] == "approach" and "until" in step:
+                return f"steps[{index}]: remove until; approach already waits for arrival"
+    return ""
 
 
 def denial(role: str, op: str, args: object) -> str | None:
     if not isinstance(op, str) or op not in _OPERATIONS or role not in _OPERATIONS[op][0]:
         return "forbidden"
-    if not _matches(_OPERATIONS[op][3], args):
-        return "invalid_arguments"
-    if op == "explore" and ("route_action" in args) != ("route_limit" in args):
-        return "invalid_arguments"
-    if op == "plan":
-        if ("append" in args) != ("offset" in args) or ("append" in args and "timeout_ms" in args):
-            return "invalid_arguments"
-        if any(s["action"] == "approach" and ("target" not in s or "until" in s) for s in args["steps"]):
-            return "invalid_arguments"
-    return None
+    return "invalid_arguments" if explain(op, args) else None

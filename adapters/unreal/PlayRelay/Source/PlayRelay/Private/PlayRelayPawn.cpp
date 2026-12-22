@@ -32,6 +32,14 @@ bool FPawnWorld::Visible(const FPawnTarget& Target) const
     return Pawn.IsValid() && Target.Actor.IsValid() && Target.Visible(*Pawn.Get(), *Target.Actor.Get());
 }
 
+bool FPawnWorld::Tracked(const FPawnTarget& Target) const
+{
+    // Only a first-person view can follow its goal. Other cameras keep the strict rule.
+    if (!bFirstPerson || !Target.Tracked)
+        return Visible(Target);
+    return Pawn.IsValid() && Target.Actor.IsValid() && Target.Tracked(*Pawn.Get(), *Target.Actor.Get());
+}
+
 bool FPawnWorld::Blocked() const { return InputBlocked && InputBlocked(); }
 
 static FObject Position(const FVector& Point)
@@ -241,6 +249,7 @@ void FPawnWorld::StopMotion()
     Steering = FVector::ZeroVector;
     Previous = 0;
     Stalled = 0;
+    Unseen = 0;
 }
 
 void FPawnWorld::ContinueInput()
@@ -251,7 +260,7 @@ void FPawnWorld::ContinueInput()
     if (!Goal.IsEmpty())
     {
         const auto* Target = Targets.FindByPredicate([&](const FPawnTarget& Entry) { return Entry.Id == Goal; });
-        if (!Target || Target->Actor != GoalActor || !Visible(*Target) || Pawn->GetDistanceTo(Target->Actor.Get()) <= Target->Reach)
+        if (!Target || Target->Actor != GoalActor || !Tracked(*Target) || Pawn->GetDistanceTo(Target->Actor.Get()) <= Target->Reach)
             return;
     }
     Pawn->AddMovementInput(Steering);
@@ -338,16 +347,30 @@ FEvent FPawnWorld::Move(uint8 Buttons)
         RefreshIn = 12;
     }
     const auto* Target = Targets.FindByPredicate([&](const FPawnTarget& Entry) { return Entry.Id == Id; });
-    if (!Target || Target->Actor != GoalActor || !Visible(*Target))
+    if (!Target || Target->Actor != GoalActor || !Tracked(*Target))
     {
         Cancel();
         return FEvent::Refuse(TEXT("target_lost"), Id, TEXT("pawn"));
     }
     const FVector Destination = Target->Actor->GetActorLocation();
+    if (bFirstPerson)
+        Face(Destination);
     if (FVector::Distance(Origin, Destination) <= Target->Reach)
     {
-        StopMotion();
-        return {TEXT("arrived"), Id, {}, TEXT("pawn")};
+        if (Visible(*Target))
+        {
+            StopMotion();
+            return {TEXT("arrived"), Id, {}, TEXT("pawn")};
+        }
+        // Within reach but outside the frame. Stand still while the view catches up.
+        Steering = FVector::ZeroVector;
+        Pawn->ConsumeMovementInputVector();
+        if (Brake)
+            Brake(*Pawn.Get());
+        if (++Unseen < 60)
+            return {};
+        Cancel();
+        return FEvent::Refuse(TEXT("out_of_view"), Id, TEXT("pawn"));
     }
     FVector Point = NextWaypoint ? NextWaypoint(*Pawn.Get(), *Target->Actor.Get()) : Destination;
     if (bUseNavigation && !NextWaypoint && !Route->Next(*Pawn.Get(), Destination, Target->Reach, Point))

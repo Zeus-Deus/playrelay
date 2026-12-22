@@ -57,10 +57,10 @@ static bool InFrame(const APlayerController& PC, const FVector& Point)
            Clip.Z >= 0 && Clip.Z <= Clip.W;
 }
 
-bool VisibleHit(const APawn& Pawn, const FVector& Point, FHitResult& Hit)
+static bool SightHit(const APawn& Pawn, const FVector& Point, FHitResult& Hit)
 {
     auto* PC = Cast<APlayerController>(Pawn.GetController());
-    if (!IsValid(PC) || !InFrame(*PC, Point))
+    if (!IsValid(PC))
         return false;
     FVector Eye;
     FRotator Rotation;
@@ -76,10 +76,22 @@ bool VisibleHit(const APawn& Pawn, const FVector& Point, FHitResult& Hit)
            !Mesh->bOnlyOwnerSee && !Mesh->bOwnerNoSee && !PC->HiddenPrimitiveComponents.Contains(Mesh);
 }
 
+bool VisibleHit(const APawn& Pawn, const FVector& Point, FHitResult& Hit)
+{
+    auto* PC = Cast<APlayerController>(Pawn.GetController());
+    return IsValid(PC) && InFrame(*PC, Point) && SightHit(Pawn, Point, Hit);
+}
+
 static bool InView(const APawn& Pawn, const AActor& Target)
 {
     FHitResult Hit;
     return VisibleHit(Pawn, Target.GetActorLocation(), Hit) && Hit.GetActor() == &Target;
+}
+
+static bool InSight(const APawn& Pawn, const AActor& Target)
+{
+    FHitResult Hit;
+    return SightHit(Pawn, Target.GetActorLocation(), Hit) && Hit.GetActor() == &Target;
 }
 
 // Only the game's public Blueprint-callable bool TryInteract(APawn*) is eligible.
@@ -144,6 +156,10 @@ TArray<FPawnTarget> DiscoverTargets(APawn& Pawn)
                     : FEvent::Refuse(TEXT("interaction_denied"), Id, TEXT("pawn"));
             }};
         Item.bSupportsInteraction = Interaction(*Entry.Value) != nullptr;
+        Item.Tracked = [Id](const APawn& Player, const AActor& Target)
+        {
+            return Marker(Target) == Id && InSight(Player, Target);
+        };
         for (FName Tag : Entry.Value->Tags)
         {
             FString Value = Tag.ToString().ToLower();

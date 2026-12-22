@@ -115,7 +115,7 @@ FObject FMechanics::Describe(const FString& Game, int32 Rate) const
 {
     auto Info = MakeShared<FJsonObject>();
     Info->SetStringField(TEXT("game"), Game);
-    Info->SetStringField(TEXT("adapter_release"), TEXT("0.5.0"));
+    Info->SetStringField(TEXT("adapter_release"), TEXT("0.5.1"));
     Info->SetStringField(TEXT("engine"), TEXT("Unreal ") + FEngineVersion::Current().ToString(EVersionComponent::Patch));
     Info->SetNumberField(TEXT("rate"), Rate);
     TArray<TSharedPtr<FJsonValue>> Actions;

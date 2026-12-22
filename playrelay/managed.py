@@ -1,5 +1,6 @@
 """One host-owned, player-only session per managed MCP process."""
 
+import hashlib
 import json
 import os
 import selectors
@@ -60,6 +61,10 @@ RECOVERY = (
     "For your own seat, use playrelay call PLAYER observe with player.json beside your saved adapter_ticket. "
     "Do not start a second broker. When idle, reconnect PlayRelay MCP or use playrelay preview --spectator."
 )
+_PLAY = (
+    "Perform the changed behaviour as a player with relay_pursue or relay_plan, then confirm the result "
+    "with relay_observe. Call relay_stop when finished."
+)
 _RELOAD = "PlayRelay installation changed. " + RECOVERY
 
 
@@ -71,6 +76,20 @@ def _installation():
         return None
 
 
+def _build():
+    """Short content identity. Two installs of one release can still hold different code."""
+    digest = hashlib.sha256()
+    try:
+        for package in ("playrelay", "protocol"):
+            for path in sorted((_BASE / package).rglob("*.py")):
+                digest.update(
+                    path.relative_to(_BASE).as_posix().encode() + b"\0" + path.read_bytes() + b"\0"
+                )
+    except OSError:
+        return "unknown"
+    return digest.hexdigest()[:12]
+
+
 def _cli():
     if (_BASE / "__main__.py").is_file():
         return shlex.join((sys.executable, "-IB", str(_BASE)))
@@ -78,6 +97,7 @@ def _cli():
 
 
 _LOADED = _installation()
+BUILD = _build()
 
 
 def _reload_required():
@@ -91,12 +111,12 @@ LIFECYCLE = {
         True,
     ),
     "status": _tool(
-        "Check the loaded PlayRelay version, reload_required after updates, broker and connected game. "
-        "Does not start anything.",
+        "Check this first to play-test: is a game connected, and what to do next. Also reports idle_s "
+        "(time since anyone played or watched), version, build and reload_required. Does not start anything.",
         True,
     ),
     "start": _tool(
-        "Start or reuse this player's private broker. For a trusted, initialized project, a coding agent "
+        "Start here to play-test a change as a player. Starts or reuses this player's private broker. For a trusted, initialized project, a coding agent "
         "can launch with this installation's CLI; use the cli field from relay_status rather than an unrelated "
         "playrelay on PATH, then run `run PROJECT --ticket PATH`. Managed adapters sync on launch. "
         "Use the returned adapter_ticket path without reading it. After the game is attached, a browser link "
@@ -107,7 +127,8 @@ LIFECYCLE = {
         "Only when explicitly requested, backend=compose starts the bundled Docker Compose broker instead."
     ),
     "stop": _tool(
-        "Disconnect the game and retire this server's broker and tickets. The game may exit on disconnect."
+        "Call when play-testing is finished, so an unused game does not keep holding memory. Disconnects "
+        "the game and retires this server's broker and tickets. The game may exit on disconnect."
     ),
 }
 
@@ -326,13 +347,13 @@ class ManagedPlayer:
         status = {
             **self._owner,
             "framework": RELEASE,
+            "build": BUILD,
             "cli": _cli(),
             "backend": self.backend,
             "running": False,
             "attached": False,
+            "next": "Call relay_start, then launch the game with the cli field.",
         }
-        if _reload_required():
-            status.update(reload_required=True, next=_RELOAD)
         if self._client is not None:
             assert self._root is not None
             try:
@@ -354,10 +375,31 @@ class ManagedPlayer:
             _private(ticket.parent.lstat(), directory=True)
             if _private(ticket.lstat()) != self._files[ticket]:
                 raise RelayError("invalid_ticket")
-            status.update(running=True, adapter_ticket=str(ticket))
+            status.update(
+                running=True,
+                adapter_ticket=str(ticket),
+                next="Launch the game: run the cli field with `run PROJECT --ticket` and adapter_ticket.",
+            )
             if self._publication is not None:
                 status["session_id"] = self._publication.session_id
+            if status["attached"]:
+                status["next"] = _PLAY
+                self._presence(status)
+        if _reload_required():
+            status.update(reload_required=True, next=_RELOAD)
         return status
+
+    def _presence(self, status):
+        if self._publication is None:
+            return
+        with suppress(RelayError):
+            idle = self._publication.spectator.call("presence")["idle_s"]
+            status["idle_s"] = idle
+            if idle >= 900:
+                status["next"] = (
+                    f"Nobody has played or watched for {idle // 60} minutes and the game still holds "
+                    "memory. Call relay_stop if you are finished."
+                )
 
     def call(self, op, **args):
         if os.getpid() != self._owner["owner_pid"] or self._closed:

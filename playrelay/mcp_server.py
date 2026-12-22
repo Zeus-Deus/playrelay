@@ -12,7 +12,13 @@ from mcp.server.stdio import stdio_server
 from playrelay.client import Client, RelayError
 from playrelay.managed import LIFECYCLE, ManagedPlayer, valid_options
 from playrelay.version import RELEASE
-from protocol.operations import denial, tools_for
+from protocol.operations import denial, explain, tools_for
+
+_GUIDE = (
+    "Play-test games with these tools. After changing gameplay, levels, UI or input, and before calling it "
+    "done, run the game and perform the changed behaviour as a player. A scripted camera or automation run "
+    "is not a play-test."
+)
 
 
 def serve(client: Client | ManagedPlayer) -> None:
@@ -21,7 +27,7 @@ def serve(client: Client | ManagedPlayer) -> None:
     if role == "human":
         raise RelayError("forbidden", "The human seat is not available over MCP")
 
-    server = Server("PlayRelay", version=RELEASE)
+    server = Server("PlayRelay", version=RELEASE, instructions=_GUIDE if role == "player" else None)
     catalog = {"relay_" + op: spec for op, spec in tools_for(role).items()}
     if isinstance(client, ManagedPlayer):
         catalog.update({"relay_" + op: {"name": op, **spec} for op, spec in LIFECYCLE.items()})
@@ -79,9 +85,10 @@ def serve(client: Client | ManagedPlayer) -> None:
             return refusal(RelayError("forbidden", "Tool not available"))
         op = catalog[name]["name"]
         if op in LIFECYCLE and not valid_options(op, arguments):
-            return refusal(RelayError("invalid_arguments"))
+            allowed = "only backend: native or compose" if op == "start" else "no arguments"
+            return refusal(RelayError("invalid_arguments", f"{name} takes {allowed}"))
         if op not in LIFECYCLE and (code := denial(role, op, arguments)):
-            return refusal(RelayError(code, "Check tool arguments"))
+            return refusal(RelayError(code, explain(op, arguments)))
         try:
             return await dispatch(op, arguments)
         except RelayError as exc:

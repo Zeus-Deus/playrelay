@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from playrelay.wire import REQUEST_LIMIT, RESPONSE_LIMIT, RelayError, decode, encode, result
-from protocol.operations import MAX_CURSOR, ROLES, VERSION, denial
+from protocol.operations import MAX_CURSOR, ROLES, VERSION, denial, explain
 
 
 def pcm_packet(packet, after):
@@ -58,7 +58,7 @@ class Client:
     def call(self, op: str, **args) -> dict:
         rejected = denial(self.role, op, args)
         if rejected:
-            raise RelayError(rejected)
+            raise RelayError(rejected, explain(op, args) if rejected == "invalid_arguments" else "")
         payload = encode({"v": VERSION, "token": self._token, "op": op, "args": args}, REQUEST_LIMIT)
         try:
             with socket.create_connection(("127.0.0.1", self._port), timeout=2) as sock:

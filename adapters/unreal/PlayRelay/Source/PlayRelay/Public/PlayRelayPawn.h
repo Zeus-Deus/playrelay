@@ -22,6 +22,9 @@ struct FPawnTarget
     FString Kind = {};
     TArray<FString> Links = {};
     bool bSupportsInteraction = true;
+    // Optional sight test without the camera frame. Lets a first-person approach keep going
+    // while the view turns; observation, interaction and arrival still require Visible.
+    TFunction<bool(const APawn&, const AActor&)> Tracked = {};
 };
 
 class FPawnRoute;
@@ -83,6 +86,7 @@ private:
     double BestDistance = TNumericLimits<double>::Max();
     FVector LastPoint = FVector::ZeroVector;
     int32 Stalled = 0;
+    int32 Unseen = 0;
     uint8 Previous = 0;
     int64 InputTicks = 0;
     bool bFirstPerson = false;
@@ -104,6 +108,8 @@ private:
     void DescribeView(FObject Data, FObject Self) const;
     void DescribeDirection(FObject Entity, const FVector& Location) const;
     bool Visible(const FPawnTarget& Target) const;
+    bool Tracked(const FPawnTarget& Target) const;
+    void Face(const FVector& Point);
     void Refresh() const;
     bool Blocked() const;
     virtual FEvent Act(const FString& Name, const FString& Id) override;

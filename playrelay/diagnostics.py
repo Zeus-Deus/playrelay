@@ -43,7 +43,7 @@ _KINDS = (
     "unreachable"
 ).split()
 _REASONS = (
-    "out_of_range unknown_target unknown_action no_progress route_blocked target_lost "
+    "out_of_range unknown_target unknown_action no_progress route_blocked target_lost out_of_view "
     "input_blocked menu_open stale_lease interrupted already_open timeout unreachable"
 ).split()
 

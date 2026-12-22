@@ -132,14 +132,15 @@ class Publication(socketserver.ThreadingMixIn, socketserver.TCPServer):
     def snapshot(self):
         if self.process.poll() is not None:
             raise RelayError("not_running")
-        # frame is broker-local: discovery never sends work to a game's command queue.
+        # presence is broker-local: discovery neither reaches the game nor counts as watching it.
         attached = True
+        idle = {}
         try:
-            self.spectator.call("frame")
+            idle = {"idle_s": self.spectator.call("presence")["idle_s"]}
         except RelayError as exc:
-            if exc.code not in ("no_game", "not_ready", "unsupported"):
+            if exc.code != "no_game":
                 raise
-            attached = exc.code != "no_game"
+            attached = False
         worker = _usage(self.process.pid)
         if self.process.poll() is not None:
             raise RelayError("not_running")
@@ -147,6 +148,7 @@ class Publication(socketserver.ThreadingMixIn, socketserver.TCPServer):
             "session_id": self.session_id,
             "backend": self.backend,
             "attached": attached,
+            **idle,
             "uptime_ms": int((time.monotonic() - self.started) * 1000),
             "owner": _usage(os.getpid()),
             "worker": worker,
@@ -226,6 +228,7 @@ def _row(owner_id, timeout):
         "session_id": session_id,
         "running": True,
         "attached": data["attached"],
+        **({"idle_s": _number(data["idle_s"])} if "idle_s" in data else {}),
         "uptime_ms": _number(data.get("uptime_ms")),
         "resources": {"owner": _metrics(data.get("owner")), worker: _metrics(data.get("worker"))},
     }

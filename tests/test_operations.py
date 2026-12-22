@@ -12,7 +12,7 @@ class Operations(unittest.TestCase):
             set(tools_for("player")),
             reads | {"act", "cancel", "plan", "progress", "explore", "discover", "pursue"},
         )
-        self.assertEqual(set(tools_for("spectator")), reads | {"frame", "audio"})
+        self.assertEqual(set(tools_for("spectator")), reads | {"frame", "audio", "presence"})
         self.assertEqual(tools_for("unknown"), {})
         self.assertTrue(all(tool["readOnly"] for tool in tools_for("inspector").values()))
         self.assertNotIn("act", tools_for("developer"))

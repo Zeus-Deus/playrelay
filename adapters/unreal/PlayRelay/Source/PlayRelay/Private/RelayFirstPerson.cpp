@@ -51,6 +51,27 @@ bool FPawnWorld::Turn(double Yaw, double Pitch, bool bLevel)
     return true;
 }
 
+void FPawnWorld::Face(const FVector& Point)
+{
+    auto* PC = Cast<APlayerController>(Pawn->GetController());
+    if (!IsValid(PC) || !IsValid(PC->PlayerCameraManager))
+        return;
+    FVector Eye;
+    FRotator View;
+    PC->GetPlayerViewPoint(Eye, View);
+    // Compare with the requested rotation, not the view, which lags it by a frame.
+    const FRotator Error = ((Point - Eye).Rotation() - PC->GetControlRotation()).GetNormalized();
+    const double Slack = FMath::Clamp(PC->PlayerCameraManager->GetFOVAngle() / 8., 1., 12.);
+    const auto Nudge = [Slack](double Angle)
+    {
+        return FMath::Clamp(Angle - FMath::Clamp(Angle, -Slack, Slack), -3., 3.);
+    };
+    const double Yaw = Nudge(Error.Yaw);
+    const double Pitch = Nudge(Error.Pitch);
+    if (Yaw != 0 || Pitch != 0)
+        Turn(Yaw, Pitch, false);
+}
+
 FEvent FPawnWorld::FirstPerson(const FString& Name, const FString& Choice)
 {
     if (!CanAct())

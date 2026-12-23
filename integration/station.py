@@ -42,7 +42,7 @@ def command(*args):
 
 
 @contextmanager
-def preview(browser, role="human", **options):
+def preview(browser, role="human", *, person=False, **options):
     with tempfile.TemporaryDirectory() as home:
         session = Path(home) / "session"
         with (
@@ -54,6 +54,8 @@ def preview(browser, role="human", **options):
             page = browser.new_page(**options)
             page.set_default_timeout(4000)
             page.on("pageerror", lambda e: errors.append(e.name))
+            if person:
+                page.add_init_script("Object.defineProperty(navigator, 'webdriver', { value: false })")
             try:
                 page.goto(invitation)
                 yield page, json.loads((session / "adapter.json").read_bytes())
@@ -377,8 +379,8 @@ def controls(browser, touch=False):
         print("Touch" if touch else "Pointer lock", "/ first-person input with audio: OK")
 
 
-def sound(browser):
-    with preview(browser, role="spectator") as (page, ticket):
+def sound(browser, *, person=False):
+    with preview(browser, role="spectator", person=person) as (page, ticket):
         with attach(ticket, 1, ("frame", "takeover", "audio")) as calls:
             until(page, lambda: live(page), "missing spectator stream")
             button = page.locator("#audio")
@@ -411,6 +413,9 @@ def sound(browser):
             cursors = [args["after"] for op, args in calls if op == "audio"]
             assert cursors == list(range(len(cursors)))
             assert page.evaluate("probe.context.state === 'running'")
+            # An agent hears the same samples, but only a person gets the speakers.
+            speakers = page.evaluate("probe.context.sinkId?.type !== 'none'")
+            assert speakers == person, "agent used the speakers" if speakers else "person hears nothing"
             button.click()
             until(page, lambda: page.evaluate("probe.context.state === 'closed'"), "mute left graph alive")
             before = len(calls)
@@ -425,7 +430,8 @@ def sound(browser):
             until(page, lambda: live(page), "silent attach")
             assert not button.is_visible()
             assert not any(op == "audio" for op, _ in silent)
-        print("Spectator / trusted gesture / nonzero Web Audio / mute / reset: OK")
+        listener = "Person" if person else "Agent"
+        print(listener, "/ trusted gesture / nonzero Web Audio / mute / reset: OK")
 
 
 if __name__ == "__main__":
@@ -443,6 +449,7 @@ if __name__ == "__main__":
             reattach(browser)
             controls(browser)
             controls(browser, touch=True)
+            sound(browser, person=True)
             sound(browser)
         finally:
             browser.close()

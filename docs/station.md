@@ -54,6 +54,12 @@ Mouse lock requires browser support and a user gesture. Movement is relative. Th
 
 On an audio-capable Unreal binding, add `--audio` to opt in to the game mix. The speaker button appears for humans and spectators when the game advertises `audio` and Web Audio is available. Click **Enable audio** to start listening; click **Mute audio** to stop. The station doesn't request audio until that gesture and doesn't use the microphone. Hiding the tab or disconnecting closes playback. Enable it again when ready.
 
+**An agent playing in its own browser is silent for you.** The page detects an automated browser through `navigator.webdriver` and plays into a sink with no device. The agent still receives and can measure every sample. This needs a Chromium browser. A game with its own web page can do the same:
+
+```js
+new AudioContext(navigator.webdriver ? { sinkId: { type: "none" } } : {});
+```
+
 Audio is independent of JPEG polling. The viewer allows one outstanding audio read, validates increasing cursors and at most 12,000 stereo PCM frames per response, and slows requests when playback is buffered. The audio control indicates listening is enabled, not that the game has produced audible samples. This is a local monitor, not synchronized broadcast media.
 
 ## Verify the station

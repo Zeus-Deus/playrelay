@@ -211,6 +211,8 @@ async function stream() {
 // Sound is local to this tab and attachment. One request at a time; don't
 // ask for more PCM while there is already a useful playout lead.
 const audio = $("#audio");
+// An agent's automated browser hears the same samples without using this computer's speakers.
+const speakers = navigator.webdriver ? { sinkId: { type: "none" } } : {};
 let context;
 function mute() {
   const previous = context;
@@ -269,7 +271,7 @@ audio.onclick = async event => {
   if (context) return mute();
   let ctx;
   try {
-    ctx = context = new AudioContext({ latencyHint: "interactive" });
+    ctx = context = new AudioContext({ latencyHint: "interactive", ...speakers });
     audio.setAttribute("aria-pressed", "true");
     audio.title = audio.ariaLabel = "Mute audio";
     await play(ctx);

@@ -5,6 +5,7 @@ never edits, replaces or outlives other mappings on this computer.
 """
 
 import json
+import re
 import secrets
 import socket
 import ssl
@@ -12,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 
 from playrelay.child import bound
 from playrelay.wire import RelayError
@@ -21,6 +23,7 @@ _MAPPING_S = 60
 _RETRY_S = 1
 _SETTLED_S = 3
 _PORTS = 5
+_ROOT = "/playrelay"
 
 
 def _unavailable(reason):
@@ -52,14 +55,48 @@ def _account():
         raise _unavailable("Tailscale did not report a usable status.") from None
 
 
+def _path(game):
+    """A readable address: /playrelay/ and then the game, so a link says what it belongs to."""
+    plain = unicodedata.normalize("NFKD", game or "").encode("ascii", "ignore").decode().lower()
+    slug = re.sub(r"[^a-z0-9]+", "-", plain).strip("-")[:40].strip("-")
+    return f"{_ROOT}/{slug}/" if slug else f"{_ROOT}/"
+
+
+def links():
+    """PlayRelay's own links on this computer, without the private part that opens them."""
+    try:
+        report = subprocess.run(
+            ["tailscale", "serve", "status", "--json"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=5,
+        )
+        sites = json.loads(report.stdout).get("Foreground") or {}
+        return [
+            {
+                "game": path[len(_ROOT) + 1 :].strip("/") or None,
+                "address": f"https://{host}{path.rstrip('/')}/",
+            }
+            for site in sites.values()
+            for host, web in (site.get("Web") or {}).items()
+            for path in web.get("Handlers") or ()
+            if path == _ROOT or path.startswith(_ROOT + "/")
+        ]
+    except FileNotFoundError:
+        return []
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, AttributeError):
+        raise _unavailable("Tailscale did not list its links. Is it running?") from None
+
+
 def _handshake(connection, name):
     with ssl.create_default_context().wrap_socket(connection, server_hostname=name):
         pass
 
 
 class Share:
-    def __init__(self, port):
+    def __init__(self, port, game=None):
         self.target = port
+        self.path = _path(game)
         self.host = self.owner = ""
         self._child: subprocess.Popen | None = None
         self._output = None
@@ -104,6 +141,7 @@ class Share:
                     "serve",
                     "--yes",
                     f"--https={self._port}",
+                    f"--set-path={self.path.rstrip('/')}",
                     f"http://127.0.0.1:{self.target}",
                 ]
             ),

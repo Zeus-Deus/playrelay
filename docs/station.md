@@ -22,6 +22,8 @@ For a native window, replace `--render` with `--window` on a supported adapter. 
 
 - **Who can open it:** devices signed in to the same Tailscale account as this computer, and only with the full link. Other tailnet users, shared or tagged devices and the public internet are refused. Tailscale Funnel is never used.
 - **Reload and switch devices:** open the same link again. The newest page takes over, the older one closes and any held control returns to the agent.
+- **Which link is which:** every link reads `https://COMPUTER.TAILNET.ts.net:PORT/playrelay/GAME/#…`. `GAME` is the running game's name, or the project folder where you started the command. Each session has its own port, so several games can run at once and your computer's normal address stays free. `playrelay links` lists the open ones on this computer, without the private part.
+- **When it closes:** with the command that printed it, or when its PlayRelay session ends, even after a crash. Closing only the game keeps the link open for the next launch.
 - **Choose explicitly:** `--share local` keeps the link on this computer. `--share tailnet` fails instead of falling back. The default, `auto`, falls back to a local link and prints the reason to stderr.
 
 Setup, once per tailnet: turn on MagicDNS and HTTPS certificates in the Tailscale admin console. Once per computer: run `sudo tailscale set --operator=$USER`. A tagged computer has no owner account, so it only gives local links. HTTPS certificates put the computer's name in public certificate logs.

@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from playrelay import sessions
@@ -183,7 +184,15 @@ class Sessions(unittest.TestCase):
                 game.sendall(encode({"v": 1, "id": request["id"], "result": state}))
                 self.assertEqual(pending.result(timeout=3), public)
             self.assertEqual(view.call("frame"), frame)
+            self.assertTrue(view.alive())
+            with patch("playrelay.viewer.serve") as serve:
+                sessions.run(
+                    SimpleNamespace(command="watch", port=0, share="local", owner_id=one["owner_id"])
+                )
+            self.assertIs(serve.call_args.kwargs["discover"], False)
             self.assertTrue(sessions.catalog()["sessions"][0]["attached"])
+            self.first.call("stop")
+            self.assertFalse(view.alive())
 
     def test_watch_forwards_only_public_health_counters(self):
         one = self.first.call("start")

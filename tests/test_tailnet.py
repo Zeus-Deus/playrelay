@@ -37,6 +37,9 @@ with open(home + "/calls", "a") as log:
 if args[0] == "status":
     print(open(home + "/status").read())
     sys.exit()
+if "serve" in args and "status" in args:
+    print(open(home + "/serving").read())
+    sys.exit()
 port = int(next(a for a in args if a.startswith("--https=")).split("=")[1])
 mode = open(home + "/mode").read()
 if mode == "denied":
@@ -123,8 +126,81 @@ class Share(unittest.TestCase):
         self.assertFalse(alive(pid))
         serve = self.calls()[-1]
         self.assertEqual(serve[-1], f"http://127.0.0.1:{self.port}")
+        self.assertIn("--set-path=/playrelay", serve)
         for forbidden in ("--bg", "funnel", "reset", "off"):
             self.assertNotIn(forbidden, str(self.calls()))
+
+    def test_links_are_named_after_the_game(self):
+        for name, path in (
+            ("Night Shift", "/playrelay/night-shift/"),
+            ("../../Ärger?#x", "/playrelay/arger-x/"),
+            ("Lighthouse" * 9, "/playrelay/" + ("lighthouse" * 9)[:40] + "/"),
+            ("", "/playrelay/"),
+            (None, "/playrelay/"),
+        ):
+            with self.subTest(name), tailnet.Share(self.port, name) as share:
+                self.assertEqual(share.path, path)
+                self.assertIn(f"--set-path={path.rstrip('/')}", self.calls()[-1])
+
+    def test_only_playrelay_links_are_listed(self):
+        def site(port, path):
+            return {"Web": {f"{NAME}:{port}": {"Handlers": {path: {"Proxy": "http://127.0.0.1:1"}}}}}
+
+        serving = {
+            **site(443, "/"),
+            "Foreground": {
+                "a": site(4001, "/playrelay/lighthouse"),
+                "b": site(4002, "/playrelay"),
+                "c": site(4003, "/playrelayed"),
+                "d": site(4004, "/"),
+            },
+        }
+        (self.home / "serving").write_text(json.dumps(serving))
+        self.assertEqual(
+            tailnet.links(),
+            [
+                {"game": "lighthouse", "address": f"https://{NAME}:4001/playrelay/lighthouse/"},
+                {"game": None, "address": f"https://{NAME}:4002/playrelay/"},
+            ],
+        )
+        for broken in ("not json", "[]", '{"Foreground": {"a": {"Web": {"h:1": {"Handlers": 3}}}}}'):
+            (self.home / "serving").write_text(broken)
+            with self.assertRaises(RelayError):
+                tailnet.links()
+        (self.home / "serving").write_text("{}")
+        self.assertEqual(tailnet.links(), [])
+        with patch.dict(os.environ, PATH="/nonexistent"):
+            self.assertEqual(tailnet.links(), [])
+
+    def test_one_missed_check_does_not_close_a_link(self):
+        peer = test_viewer.Peer()
+        answers = iter([False, True, OSError(), True, False, False])
+
+        def alive():
+            answer = next(answers)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        peer.alive = alive
+        with redirect_stderr(StringIO()), patch.object(viewer, "_CHECK_S", 0.01):
+            viewer.serve(peer, ready=lambda url: None)
+        self.assertIsNone(next(answers, None))
+
+    def test_link_closes_with_its_session(self):
+        peer = test_viewer.Peer()
+        peer.game = "Night Shift"
+        links = []
+
+        def ready(url):
+            links.append(url)
+            peer.gone = True
+
+        with redirect_stderr(StringIO()) as notice:
+            viewer.serve(peer, share="auto", ready=ready)
+        self.assertEqual(urlsplit(links[0]).path, "/playrelay/night-shift/")
+        self.assertIn("session ended", notice.getvalue())
+        self.assertFalse(any(alive(pid) for pid, _ in self.children()))
 
     def test_another_owner_of_the_port_is_left_alone(self):
         (self.home / "mode").write_text("busy")
@@ -269,7 +345,7 @@ class Shared(test_viewer.Viewer):
 
     def start(self):
         super().start()
-        self.server.publish("game-host.example.ts.net:4000", OWNER)
+        self.server.publish("game-host.example.ts.net:4000", OWNER, "/playrelay/game/")
         self.server.expires = time.monotonic() + self.server.allowed  # As run() does after publishing.
         self.origin = "https://game-host.example.ts.net:4000"
 

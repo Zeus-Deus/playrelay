@@ -39,6 +39,7 @@ ALLOW = {
     },
     "__main__": {
         "web",
+        "tailnet",
         "gpu",
         "diagnostics",
         "host",

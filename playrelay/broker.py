@@ -16,6 +16,10 @@ from protocol.operations import MAX_CURSOR, ROLES, VERSION, denial, explain
 # Launchers and status checks poll these without anyone playing or watching. The inspector
 # role is excluded as well: it belongs to recorders that run for as long as the game does.
 _POLLS = {"observe", "describe", "events", "presence"}
+_PATIENCE_S = 5
+# A crowded graphics card can hold a game for minutes. Past this it is not coming back.
+_HANG_S = 300
+_LETTING_GO = ("cancel", "release")
 
 
 async def _adapter_line(reader: asyncio.StreamReader) -> bytes:
@@ -38,7 +42,9 @@ class _Game:
         self.writer = writer
         self.attachment = secrets.token_hex(16)
         self.serial = 0
-        self.pending: dict[int, asyncio.Future] = {}
+        self.pending: dict[int, tuple[asyncio.Future, str, str]] = {}
+        self.late: dict[int, tuple[str, str]] = {}  # Sent, given up on, still unanswered.
+        self.hang: asyncio.TimerHandle | None = None
         self.cursor = 0
         self.touched = asyncio.get_running_loop().time()
         self.advanced = asyncio.Event()
@@ -56,7 +62,7 @@ class _Game:
             self.touch()
         return asyncio.get_running_loop().time() - self.touched
 
-    async def call(self, role: str, op: str, args: dict, patience: float = 5) -> dict:
+    async def call(self, role: str, op: str, args: dict, patience: float | None = None) -> dict:
         if op == "frame":
             if self.media:
                 return result(decode(self.media.latest()))
@@ -78,25 +84,48 @@ class _Game:
                 self.waiters -= 1
         return await self._request(role, op, args, patience)
 
-    async def _request(self, role: str, op: str, args: dict, patience: float = 5) -> dict:
+    async def _request(self, role: str, op: str, args: dict, patience: float | None = None) -> dict:
         if self.writer.is_closing():
             raise RelayError("disconnected")
+        # Orders sent to a hung game would all run when it wakes. Only letting go may wait there.
+        if self.late and (op not in _LETTING_GO or len(self.late) >= 32):
+            raise RelayError("game_timeout", "Game is not responding. Nothing was sent.")
         priority = self.director.executing() or op in ("cancel", "takeover", "release", "input")
         if len(self.pending) >= (32 if priority else 28):
             raise RelayError("busy")
-        self.serial += 1
-        serial = self.serial
-        request = {"v": VERSION, "id": serial, "role": role, "op": op, "args": args}
         reply = asyncio.get_running_loop().create_future()
-        self.pending[serial] = reply
+        serial = self._send(role, op, args)
+        self.pending[serial] = (reply, role, op)
         try:
-            self.writer.write(encode(request, REQUEST_LIMIT))
-            return result(await asyncio.wait_for(reply, patience))
+            return result(await asyncio.wait_for(reply, patience or _PATIENCE_S))
         except asyncio.TimeoutError:
-            self.close()
+            if serial in self.pending:
+                self.late[serial] = (role, op)
+            if self.late and self.hang is None:
+                self.hang = asyncio.get_running_loop().call_later(_HANG_S, self.close)
             raise RelayError("game_timeout", "Game unresponsive; outcome unknown.") from None
         finally:
             self.pending.pop(serial, None)
+
+    def _send(self, role: str, op: str, args: dict) -> int:
+        request = encode(
+            {"v": VERSION, "id": self.serial + 1, "role": role, "op": op, "args": args}, REQUEST_LIMIT
+        )
+        self.serial += 1
+        self.writer.write(request)
+        return self.serial
+
+    def _awake(self, serial: int, message: dict):
+        """Discard an answer nobody waits for, but never keep a turn nobody received."""
+        role, op = self.late.pop(serial)
+        if self.hang:
+            self.hang.cancel()
+        self.hang = None
+        given = message.get("result")
+        if op == "takeover" and isinstance(given, dict) and isinstance(given.get("lease"), str):
+            self.late[self._send(role, "release", {"lease": given["lease"]})] = (role, "release")
+        if self.late:
+            self.hang = asyncio.get_running_loop().call_later(_HANG_S, self.close)
 
     async def receive(self, reader: asyncio.StreamReader):
         while line := await _adapter_line(reader):
@@ -125,17 +154,28 @@ class _Game:
                 self.advanced.set()
                 self.advanced = asyncio.Event()
                 continue
-            serial = message.get("id")
-            if type(serial) is not int or serial not in self.pending or self.pending[serial].done():
-                raise RelayError("invalid_response")
-            self.pending[serial].set_result(message)
+            self.answer(message)
+
+    def answer(self, message: dict):
+        serial = message.get("id")
+        if type(serial) is int and serial in self.pending and self.pending[serial][0].cancelled():
+            # It crossed its own timeout, whose handler has not run yet.
+            self.late[serial] = self.pending.pop(serial)[1:]
+        if type(serial) is int and serial in self.late:
+            self._awake(serial, message)
+            return
+        if type(serial) is not int or serial not in self.pending or self.pending[serial][0].done():
+            raise RelayError("invalid_response")
+        self.pending[serial][0].set_result(message)
 
     def close(self):
+        if self.hang:
+            self.hang.cancel()
         if self.media:
             self.media.close()
         self.writer.close()
         self.advanced.set()
-        for reply in self.pending.values():
+        for reply, _, _ in self.pending.values():
             if not reply.done():
                 reply.set_exception(RelayError("disconnected", "Game detached; outcome unknown."))
 

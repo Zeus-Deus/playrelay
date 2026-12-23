@@ -2,9 +2,11 @@
 
 These are local results on Linux x86-64, not hosted CI results. Run the [build steps](running.md) first. Use a new private `RUN` directory for each batch. Run the native keyboard check in a private desktop, not against another person's active window.
 
-## One link for your other devices · after 0.5.1
+## One link for your other devices · 0.5.2
 
 - `python3 -B -m integration.tailnet --engine "$UE" --render --device "$SSH_ALIAS" --out "$RUN"` ran Signal Garden on Unreal 5.9.0 on one Linux computer and Chromium 159 on another, over Tailscale 1.106.6. The remote page showed about 15 pictures per second, took control and moved the player. A reload and a second page each returned the seat. Killing the browser with a key held stopped the player and returned the seat. Killing the station removed its Tailscale port, and the computer's other Tailscale mappings were unchanged.
+- The same run kept two links open at once under `/playrelay/signal-garden/`, listed both, and closed the second when its broker stopped. It also stopped the whole Unreal process for 15 seconds with a key held from the other computer. The game kept its connection, the page recovered and the old input did not continue.
+- A Godot game under `playrelay run` survived a 40-second stop with the same lease. On 0.5.1 an 8-second stop closed it. `integration.upgrade` moved 0.5.1 Godot and Unreal projects to 0.5.2, rolled back and followed again.
 - Refusal of other accounts and tagged devices is covered by `tests/test_tailnet.py`, not by a live second account. Phones, mobile networks, a computer's first certificate and long sessions have not been measured.
 
 ## Low targets, unused games and launcher loss · 0.5.1

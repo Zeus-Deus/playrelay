@@ -285,6 +285,14 @@ class Spectator:
         self.pid = row["owner_pid"]
         self.session = row["session_id"].encode()
 
+    def alive(self):
+        try:
+            return _row(self.owner_id, 7)["session_id"].encode() == self.session
+        except TimeoutError:
+            return True
+        except (OSError, RelayError):
+            return False
+
     def call(self, op, **args):
         if op not in _WATCH or args:
             raise RelayError("forbidden")
@@ -308,6 +316,7 @@ def run(options):
             cast(Client, viewer),
             port=options.port,
             share=options.share,
+            discover=False,
             ready=lambda url: print(url, flush=True),
         )
     return 0

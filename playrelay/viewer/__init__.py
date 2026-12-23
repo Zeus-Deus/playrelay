@@ -32,6 +32,7 @@ _AXES = {"dx": (-2048, 2048), "dy": (-2048, 2048), "aux": (0, 65535)}
 _FIELDS = {"/takeover": {"seq"}, "/release": {"seq", "grant"}, "/input": {"seq", "grant", "keys"}}
 _FRAME_MS = 1500
 _VIDEO_GRACE = 20
+_CHECK_S = 1
 
 
 def public_state(state):
@@ -43,22 +44,35 @@ def public_state(state):
     raise ValueError("Invalid spectator state")
 
 
+def _game(client):
+    """The running game's own name, or the project folder this was started from."""
+    try:
+        name = client.call("describe").get("game")
+        if isinstance(name, str) and name:
+            return name
+    except Exception:
+        pass  # Only a label. Links are usually made before the game starts.
+    here = Path.cwd()
+    return next((p.name for p in (here, *here.parents) if (p / ".playrelay/project.json").is_file()), None)
+
+
 def serve(
     client: Client,
     *,
     port: int = 0,
     forwarded_port: int | None = None,
     share: str = "local",
+    discover: bool = True,
     ready: Callable[[str], None] = print,
 ) -> None:
     """Hold one station. `share` is local, tailnet, or auto: tailnet where available."""
-    with _Server(client, port, forwarded_port=forwarded_port, discover=True) as server:
+    with _Server(client, port, forwarded_port=forwarded_port, discover=discover) as server:
         if share == "local" or forwarded_port is not None:
             return server.run(ready)
         with ExitStack() as stack:
             try:
-                link = stack.enter_context(Share(server.server_port))
-                server.publish(link.host, link.owner)
+                link = stack.enter_context(Share(server.server_port, _game(client)))
+                server.publish(link.host, link.owner, link.path)
                 server.tend = link.tend
             except RelayError as error:
                 if share != "auto":
@@ -90,6 +104,7 @@ class _Server(ThreadingHTTPServer):
         self.lock = RLock()
         self.audio_lock = Lock()
         self.invite = secrets.token_urlsafe(32)
+        self.path = "/"
         self.owner = None
         self.allowed = 120
         self.expires = 0.0
@@ -104,9 +119,9 @@ class _Server(ThreadingHTTPServer):
         self.latest = -1
         self.stopped = Event()
 
-    def publish(self, host, owner):
+    def publish(self, host, owner, path):
         """Answer on one tailnet address instead of loopback, to one Tailscale account."""
-        self.host, self.origin, self.owner = host, f"https://{host}", owner
+        self.host, self.origin, self.owner, self.path = host, f"https://{host}", owner, path
         self.allowed = 900
 
     def admit(self):
@@ -124,7 +139,7 @@ class _Server(ThreadingHTTPServer):
 
     def run(self, ready):
         self.expires = time.monotonic() + self.allowed
-        ready(f"{self.origin}/#{self.invite}")
+        ready(f"{self.origin}{self.path}#{self.invite}")
         watch = Thread(target=self.watch, daemon=True)
         watch.start()
         try:
@@ -136,9 +151,22 @@ class _Server(ThreadingHTTPServer):
                 self.drop()
 
     def watch(self):
+        checked, missed = 0.0, 0
         while not self.stopped.wait(0.25):
             with self.lock:
                 self.expire()
+            if time.monotonic() - checked > _CHECK_S:
+                checked = time.monotonic()
+                try:
+                    missed = 0 if self.client.alive() else missed + 1
+                except Exception:
+                    missed = 0  # Unknown is not gone. This thread also releases held keys.
+                if missed == 2:
+                    print(
+                        "The PlayRelay session ended, so its link is closed.", file=sys.stderr, flush=True
+                    )
+                    self.shutdown()
+                    return
             if self.tend:
                 try:
                     self.tend()

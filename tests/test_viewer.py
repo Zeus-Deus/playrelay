@@ -24,8 +24,15 @@ class Peer:
         self.error = None
         self.hold = {}
         self.lease = 0
+        self.gone = False
+        self.game = None
+
+    def alive(self):
+        return not self.gone
 
     def call(self, op, **args):
+        if op == "describe" and self.game:
+            return {"game": self.game}
         self.calls.append((op, args))
         if op in self.hold:
             entered, resume = self.hold[op]

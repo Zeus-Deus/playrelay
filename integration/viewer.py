@@ -26,6 +26,9 @@ class Peer:
         self.stream = "live"
         self.driver = "agent"
 
+    def alive(self):
+        return True
+
     def call(self, op, **args):
         self.calls.append((time.monotonic(), op, args))
         if op == "observe":

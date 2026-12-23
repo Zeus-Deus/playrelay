@@ -64,6 +64,9 @@ with sync_playwright() as pw:
             pages[-1].keyboard.down(ask["key"])
         elif do == "lift":
             pages[-1].keyboard.up(ask["key"])
+        elif do == "live":
+            show(pages[-1])
+            reply["title"] = pages[-1].title()
         elif do == "message":
             page = pages[ask["page"]]
             page.get_by_text("Closed", exact=True).wait_for(timeout=10000)
@@ -129,6 +132,37 @@ def mapped(port):
     return f":{port}" in report.stdout
 
 
+def listed():
+    report = subprocess.run(
+        [sys.executable, "-B", "-m", "playrelay", "links"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    require("#" not in report.stdout, "listing disclosed an invitation")
+    return [link["address"] for link in json.loads(report.stdout)["links"]]
+
+
+def survive_freeze(game, player, ask):
+    """Hold a key from the other device while the whole game stops, as on a crowded GPU."""
+    ask("take")
+    ask("hold", key="s")
+    time.sleep(0.5)
+    game.game.send_signal(signal.SIGSTOP)
+    time.sleep(15)
+    game.game.send_signal(signal.SIGCONT)
+    ask("lift", key="s")
+    title = ask("live")["title"]
+    time.sleep(6)
+    before = player.call("observe")
+    time.sleep(1)
+    after = player.call("observe")
+    require(after["tick"] > before["tick"], "game did not resume")
+    require(after["self"] == before["self"] and after["driver"] == "agent", "old input or turn survived")
+    return title
+
+
 def travel(player, ask, key="s"):
     before = player.call("observe")["self"]
     ask("hold", key=key)
@@ -140,9 +174,18 @@ def travel(player, ask, key="s"):
 def check(game, host):
     player = game.client()
     ticket = game.session / "human.json"
-    with remote_browser(host) as (ask, browser), view(ticket) as (station, link):
+    with (
+        remote_browser(host) as (ask, browser),
+        view(ticket) as (station, link),
+        view(game.session / "spectator.json") as (watcher, second),
+    ):
         address = urlsplit(link)
         require(address.scheme == "https" and address.hostname.endswith(".ts.net"), "no tailnet link")
+        base = link.split("#")[0]
+        require(address.path.startswith("/playrelay/") and address.path != "/playrelay/", "unnamed link")
+        require(
+            {base, second.split("#")[0]} <= set(listed()) and base != second.split("#")[0], "not listed"
+        )
         require(ask("refuse", url=link)["status"] == 403, "wrong invitation accepted")
         ask("open", url=link)
         rate = ask("rate")["fps"]
@@ -156,6 +199,9 @@ def check(game, host):
         ask("open", url=link)
         closed = ask("message", page=0)["message"]
         require("Reload" in closed, "replaced page does not explain itself")
+
+        title = survive_freeze(game, player, ask)
+        require(address.path.split("/")[2] in title, "page does not name its game")
 
         ask("take")
         travel(player, ask, "w")
@@ -173,7 +219,12 @@ def check(game, host):
         while mapped(address.port):
             require(time.monotonic() < deadline, "mapping outlived a killed station")
             time.sleep(0.1)
-    return {"fps": rate, "driver": stopped["driver"], "mapping_after_kill": False}
+        # Ending the session must close every link it had, with nobody there to do it.
+        require(second.split("#")[0] in listed(), "second link closed early")
+        game.broker.terminate()
+        require(watcher.wait(10) == 0, "viewer outlived its session")
+        require(not mapped(urlsplit(second).port), "link outlived its session")
+    return {"fps": rate, "driver": stopped["driver"], "froze_s": 15, "path": address.path}
 
 
 if __name__ == "__main__":

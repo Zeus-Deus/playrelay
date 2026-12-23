@@ -250,7 +250,7 @@ def delayed_http(browser):
               const fetch = window.fetch;
               window.fetch = async (...args) => {
                 const result = await fetch(...args);
-                if (args[0] === '/frame' && result.status === 200 && !window.resumeFrame) {
+                if (args[0].endsWith('/frame') && result.status === 200 && !window.resumeFrame) {
                   await new Promise(resolve => window.resumeFrame = resolve);
                 }
                 return result;
@@ -282,7 +282,7 @@ def queued_input(browser):
           const fetch = window.fetch;
           const decode = HTMLImageElement.prototype.decode;
           window.fetch = async (...args) => {
-            if (args[0] === '/input' && !window.resumeInput && JSON.parse(args[1].body).keys.length) {
+            if (args[0].endsWith('/input') && !window.resumeInput && JSON.parse(args[1].body).keys.length) {
               await new Promise(resolve => window.resumeInput = resolve);
               const response = await fetch(...args);
               window.lateStatus = response.status;

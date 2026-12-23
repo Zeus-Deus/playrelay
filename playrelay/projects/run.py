@@ -112,7 +112,7 @@ def _connected(client, game, timeout):
                     "adapter_release": description.get("adapter_release"),
                 }
         except RelayError as exc:
-            if exc.code != "no_game" or start is not None:
+            if exc.code != "game_timeout" and (exc.code != "no_game" or start is not None):
                 raise
         except (KeyError, TypeError):
             raise RelayError(
@@ -248,10 +248,15 @@ def _wait(game, client, ticket, stdio, *, viewer=None, idle=0):
                             return
                     raise RelayError("disconnected", "Game or broker disconnected.") from exc
                 # Travel or a new possession can replace the adapter without replacing the game.
+                # A hung game is still attached. The broker detaches it if it never comes back.
                 now = time.monotonic()
-                if missing_since is None:
+                if exc.code == "game_timeout":
+                    missing_since = None
+                elif missing_since is None:
                     missing_since = now
-                if exc.code not in ("no_game", "busy", "disconnected") or now - missing_since >= 5:
+                if exc.code != "game_timeout" and (
+                    exc.code not in ("no_game", "busy", "disconnected") or now - missing_since >= 5
+                ):
                     raise RelayError("disconnected", "Game or broker disconnected.") from exc
             time.sleep(0.4)
         if game.returncode != 0:

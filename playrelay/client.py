@@ -55,6 +55,16 @@ class Client:
         self._port: int = config["port"]
         self._token: str = config["token"]
 
+    def alive(self) -> bool:
+        """False once the broker has closed its port for good."""
+        try:
+            socket.create_connection(("127.0.0.1", self._port), timeout=1).close()
+        except ConnectionRefusedError:
+            return False
+        except OSError:
+            pass
+        return True
+
     def call(self, op: str, **args) -> dict:
         rejected = denial(self.role, op, args)
         if rejected:

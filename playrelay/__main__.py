@@ -94,6 +94,7 @@ def main(argv=None) -> int:
     preview.add_argument("--spectator", action="store_true", help="do not offer browser control")
     _share(preview)
     commands.add_parser("sessions", help="list local managed brokers without sharing tickets")
+    commands.add_parser("links", help="list PlayRelay's Tailscale links on this computer")
     watch = commands.add_parser("watch", help="open a spectator-only viewer for a local owner")
     watch.add_argument("owner_id", help="exact owner_id from sessions")
     watch.add_argument("--port", type=int, default=0)
@@ -216,6 +217,11 @@ def main(argv=None) -> int:
             return web.run(args)
         if args.command == "migrate":
             return migration.run(args)
+        if args.command == "links":
+            from playrelay import tailnet
+
+            print(json.dumps({"links": tailnet.links()}, indent=2))
+            return 0
         if args.command == "gpu":
             return gpu.run(args)
         if args.command in ("preview", "doctor"):

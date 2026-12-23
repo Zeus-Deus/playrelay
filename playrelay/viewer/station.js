@@ -9,6 +9,8 @@ if (!shared) history.replaceState(null, "", "/");
 const ended = shared
   ? "Opened on another page, or the game was stopped. Reload to continue here."
   : "Start the viewer again for a new link.";
+const game = shared && location.pathname.split("/")[2];
+if (game) document.title = `${game} · PlayRelay`;
 const $ = selector => document.querySelector(selector);
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 let session;
@@ -75,7 +77,8 @@ function disconnect(label = "Offline", message = "Waiting for a game. Leave this
 }
 
 async function post(path, data = {}, token = session) {
-  const response = await fetch(path, {
+  // Relative, because a shared page lives below /playrelay/.
+  const response = await fetch(`.${path}`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     body: JSON.stringify(data),

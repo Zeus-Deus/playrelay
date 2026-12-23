@@ -65,6 +65,13 @@ To play through Hermes, call `relay_start`, then run `playrelay run ./MyGame --t
 
 Use [sessions](docs/sessions.md) to find a game to watch, [keep a browser station open](docs/running.md#keep-the-browser-open) across builds, or [save a repeatable test](docs/scenarios.md). [Sharing a GPU?](docs/sessions.md#sharing-a-gpu-on-linux) Rendered launches queue by default on Linux; `playrelay gpu --status` shows occupancy. Headless checks bypass the queue.
 
+**Hearing your agent's game?** PlayRelay's viewer is already silent for you when an agent opens it in an automated Chromium browser; [the agent still gets the sound](docs/station.md#hear-the-game). If the game has its own web page, start the agent's browser with `--mute-audio`. Your own browser isn't affected. In Hermes, this replaces any browser flags you already set:
+
+```sh
+hermes config set browser.chromium_args '["--mute-audio"]'  # mute agent browsers
+hermes config set browser.chromium_args '[]'                # undo
+```
+
 **Adding a mechanic?** Put its implementation, [extension manifest](docs/extensions.md) and tests in the **game repository**. Use `init --extension` for a game-owned binding with managed framework files. Don't patch the broker or copy the player SDK. PlayRelay verifies the declared actions against the running game. Your team reviews and shares the changes with normal Git commits; PlayRelay never pushes them.
 
 PlayRelay can install the bridge, but **the game decides which targets and actions a player can use**. See [Unreal](docs/unreal-binding.md), [Godot](docs/godot-binding.md) and [Bevy](docs/bevy-binding.md) for the binding contracts. Existing integrations can use `init --custom`.

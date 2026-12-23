@@ -49,7 +49,7 @@ _BASE = Path(__file__).absolute().parents[1]
 _SOURCES = (
     *(
         _BASE / "playrelay" / f"{name}.py"
-        for name in (*BROKER_MODULES, "managed", "mcp_server", "sessions", "gpu")
+        for name in (*BROKER_MODULES, "managed", "mcp_server", "sessions", "gpu", "tailnet", "child")
     ),
     *(_BASE / "protocol" / f"{name}.py" for name in PROTOCOL_MODULES),
     Path(viewer.__file__),
@@ -122,8 +122,9 @@ LIFECYCLE = {
         "Use the returned adapter_ticket path without reading it. After the game is attached, a browser link "
         "uses the sibling human.json or spectator.json with this installation's `view` command; view is persistent and does not "
         "exit. Do not use preview for an already-started session because preview creates a separate broker. "
-        "For a browser on another machine, create a loopback SSH tunnel and use view with --port and "
-        "--forwarded-port; do not expose the station publicly. Check status and describe the game. "
+        "Give the user the printed link exactly as it is. An https link opens on any of their own Tailscale "
+        "devices, including a phone, so do not add an SSH command. A 127.0.0.1 link opens on this computer "
+        "only; stderr says why. Never expose the station publicly. Check status and describe the game. "
         "Only when explicitly requested, backend=compose starts the bundled Docker Compose broker instead."
     ),
     "stop": _tool(

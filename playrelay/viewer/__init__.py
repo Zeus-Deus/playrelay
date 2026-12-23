@@ -1,18 +1,21 @@
-"""One loopback browser, one client. Broker credentials stay in this process."""
+"""One browser, one client, one loopback listener. Broker credentials stay in this process."""
 
 from __future__ import annotations
 
 import base64
 import json
 import secrets
+import sys
 import time
 from collections.abc import Callable
+from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Event, Lock, RLock, Thread
 from typing import TYPE_CHECKING
 
-from playrelay.client import pcm_packet
+from playrelay.client import RelayError, pcm_packet
+from playrelay.tailnet import Share
 from protocol.operations import MAX_CURSOR
 
 if TYPE_CHECKING:
@@ -45,10 +48,26 @@ def serve(
     *,
     port: int = 0,
     forwarded_port: int | None = None,
+    share: str = "local",
     ready: Callable[[str], None] = print,
 ) -> None:
+    """Hold one station. `share` is local, tailnet, or auto: tailnet where available."""
     with _Server(client, port, forwarded_port=forwarded_port, discover=True) as server:
-        server.run(ready)
+        if share == "local" or forwarded_port is not None:
+            return server.run(ready)
+        with ExitStack() as stack:
+            try:
+                link = stack.enter_context(Share(server.server_port))
+                server.publish(link.host, link.owner)
+                server.tend = link.tend
+            except RelayError as error:
+                if share != "auto":
+                    raise
+                # Wrappers may merge these streams. Never put a second address in the notice.
+                print(
+                    f"This link opens on this computer only. {error.message}", file=sys.stderr, flush=True
+                )
+            server.run(ready)
 
 
 class _Server(ThreadingHTTPServer):
@@ -71,7 +90,10 @@ class _Server(ThreadingHTTPServer):
         self.lock = RLock()
         self.audio_lock = Lock()
         self.invite = secrets.token_urlsafe(32)
-        self.expires = time.monotonic() + 120
+        self.owner = None
+        self.allowed = 120
+        self.expires = 0.0
+        self.tend = None
         self.session = None
         self.lease = None
         self.grant = None
@@ -82,7 +104,26 @@ class _Server(ThreadingHTTPServer):
         self.latest = -1
         self.stopped = Event()
 
+    def publish(self, host, owner):
+        """Answer on one tailnet address instead of loopback, to one Tailscale account."""
+        self.host, self.origin, self.owner = host, f"https://{host}", owner
+        self.allowed = 900
+
+    def admit(self):
+        """Exchange an invitation for the only live page."""
+        with self.lock:
+            self.reset()
+            self.seq = 0
+            if self.owner is None:
+                self.invite = ""
+            else:
+                # Every request proves the account, so its owner may reload or change device.
+                self.expires = float("inf")
+            self.session = secrets.token_urlsafe(32)
+            return self.session
+
     def run(self, ready):
+        self.expires = time.monotonic() + self.allowed
         ready(f"{self.origin}/#{self.invite}")
         watch = Thread(target=self.watch, daemon=True)
         watch.start()
@@ -98,6 +139,11 @@ class _Server(ThreadingHTTPServer):
         while not self.stopped.wait(0.25):
             with self.lock:
                 self.expire()
+            if self.tend:
+                try:
+                    self.tend()
+                except Exception:
+                    pass  # Retried with backoff. This thread must live on to release held keys.
 
     def expire(self):
         if self.grant and time.monotonic() >= self.deadline:
@@ -172,7 +218,7 @@ class _Server(ThreadingHTTPServer):
             self.features = features
             return 200, {"capabilities": sorted(features), "epoch": self.epoch}
 
-    def control(self, path, data):
+    def control(self, path, data, session):
         if self.client.role != "human" or path not in _FIELDS:
             return 403, None
         seq = data.get("seq")
@@ -198,6 +244,8 @@ class _Server(ThreadingHTTPServer):
         # Serialize just the transitions, never a socket read, frame or observation.
         with self.lock:
             self.expire()
+            if session != self.session:
+                return 403, None
             if (
                 self.stopped.is_set()
                 or seq <= self.seq
@@ -260,8 +308,15 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
 
+    def welcome(self):
+        # The proxy replaces any login the visitor supplies. Tagged and public visitors have none.
+        owner = self.server.owner
+        return self.headers.get_all("Host") == [self.server.host] and (
+            owner is None or self.headers.get_all("Tailscale-User-Login") == [owner]
+        )
+
     def do_GET(self):
-        if self.headers.get_all("Host") != [self.server.host] or self.headers.get_all("Origin") not in (
+        if not self.welcome() or self.headers.get_all("Origin") not in (
             None,
             [self.server.origin],
         ):
@@ -338,7 +393,7 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         server = self.server
         if (
-            self.headers.get_all("Host") != [server.host]
+            not self.welcome()
             or self.headers.get_all("Origin") != [server.origin]
             or self.headers.get_all("Content-Type") != ["application/json"]
         ):
@@ -353,12 +408,12 @@ class _Handler(BaseHTTPRequestHandler):
             with server.lock:
                 if time.monotonic() >= server.expires or not self.matches(server.invite):
                     return self.reply(403)
-                server.invite = ""
-                server.session = secrets.token_urlsafe(32)
+                session = server.admit()
             return self.reply(
-                200, {"role": server.client.role, "session": server.session, "discover": server.discover}
+                200, {"role": server.client.role, "session": session, "discover": server.discover}
             )
-        if not self.matches(server.session):
+        session = server.session
+        if not self.matches(session):
             return self.reply(403)
         if self.path == "/features":
             if data:
@@ -388,7 +443,7 @@ class _Handler(BaseHTTPRequestHandler):
             if epoch != server.epoch:
                 return self.reply(409)
             return self.reply(200, public)
-        self.reply(*server.control(self.path, data))
+        self.reply(*server.control(self.path, data, session))
 
     def audio(self, data):
         server = self.server

@@ -2,6 +2,11 @@
 
 These are local results on Linux x86-64, not hosted CI results. Run the [build steps](running.md) first. Use a new private `RUN` directory for each batch. Run the native keyboard check in a private desktop, not against another person's active window.
 
+## One link for your other devices · after 0.5.1
+
+- `python3 -B -m integration.tailnet --engine "$UE" --render --device "$SSH_ALIAS" --out "$RUN"` ran Signal Garden on Unreal 5.9.0 on one Linux computer and Chromium 159 on another, over Tailscale 1.106.6. The remote page showed about 15 pictures per second, took control and moved the player. A reload and a second page each returned the seat. Killing the browser with a key held stopped the player and returned the seat. Killing the station removed its Tailscale port, and the computer's other Tailscale mappings were unchanged.
+- Refusal of other accounts and tagged devices is covered by `tests/test_tailnet.py`, not by a live second account. Phones, mobile networks, a computer's first certificate and long sessions have not been measured.
+
 ## Low targets, unused games and launcher loss · 0.5.1
 
 - `tests/fixtures/unreal/framing.py` ran on Unreal 5.9.0 with NullRHI. The 0.5.0 adapter lost a floor-level target beside the path. The new one reached and used it. With camera pitch limited to five degrees it refused with `out_of_view` instead of claiming arrival. The other Latch checks passed on the same build.

@@ -54,6 +54,16 @@ def register_scenario(commands):
     parser.add_argument("--baseline", type=Path, help="compare against a passing report for this case")
 
 
+def _share(command):
+    command.add_argument(
+        "--share",
+        choices=("auto", "tailnet", "local"),
+        default="auto",
+        help="who can open the link: your own Tailscale devices where available (auto), "
+        "those devices or fail (tailnet), or this computer only (local)",
+    )
+
+
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     parser = argparse.ArgumentParser(prog="playrelay", description="Play and test a connected game.")
@@ -82,10 +92,12 @@ def main(argv=None) -> int:
     preview.add_argument("--port", type=int, default=0)
     preview.add_argument("--compose", action="store_true")
     preview.add_argument("--spectator", action="store_true", help="do not offer browser control")
+    _share(preview)
     commands.add_parser("sessions", help="list local managed brokers without sharing tickets")
     watch = commands.add_parser("watch", help="open a spectator-only viewer for a local owner")
     watch.add_argument("owner_id", help="exact owner_id from sessions")
     watch.add_argument("--port", type=int, default=0)
+    _share(watch)
     init = commands.add_parser("init", help="install a development adapter into one project")
     init.add_argument("project", type=Path, nargs="?", default=Path.cwd())
     init.add_argument("--custom", action="store_true", help="use an existing game-owned adapter")
@@ -197,6 +209,7 @@ def main(argv=None) -> int:
                 type=int,
                 help="browser-visible port on an SSH tunnel; use with an explicit --port",
             )
+            _share(command)
     args = parser.parse_args(argv)
     try:
         if args.command == "web":
@@ -299,10 +312,13 @@ def main(argv=None) -> int:
                 args.forwarded_port is not None and (not args.port or not 1 <= args.forwarded_port <= 65535)
             ):
                 raise RelayError("invalid_port")
+            if args.forwarded_port is not None and args.share == "tailnet":
+                raise RelayError("invalid_arguments", "Use --share tailnet or --forwarded-port, not both.")
             serve_viewer(
                 client,
                 port=args.port,
                 forwarded_port=args.forwarded_port,
+                share=args.share,
                 ready=lambda url: print(url, flush=True),
             )
         return 0

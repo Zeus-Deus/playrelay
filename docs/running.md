@@ -89,7 +89,7 @@ If a game explicitly supports the lab, enable **both** broker `--lab` and game `
 
 ## Encrypted forwarding
 
-Forward only the viewer through an existing trusted SSH account. Keep both listeners on loopback. `REMOTE_PORT` and `LOCAL_PORT` are unoccupied non-privileged TCP ports on their respective machines. On the game host:
+With Tailscale you don't need this: [the printed link already opens on your other devices](station.md#open-it-on-another-device). Otherwise, forward only the viewer through an existing trusted SSH account. Keep both listeners on loopback. `REMOTE_PORT` and `LOCAL_PORT` are unoccupied non-privileged TCP ports on their respective machines. On the game host:
 
 ```sh
 playrelay view "$SESSION/spectator.json" --port "$REMOTE_PORT" --forwarded-port "$LOCAL_PORT"
@@ -131,7 +131,7 @@ To exercise the replacement and fallback with the MCP SDK and a disposable headl
 
 ## Keep the browser open
 
-Run `playrelay preview` in a private terminal. Open the **one-time** URL locally and keep the tab and process open. The output also names the adapter and player ticket paths. Never publish that output. For read-only viewing add `--spectator`.
+Run `playrelay preview` in a private terminal. Open the printed link and keep the tab and process open. With Tailscale it [opens on your other devices](station.md#open-it-on-another-device); otherwise it opens once, on this computer. The output also names the adapter and player ticket paths. Never publish that output. For read-only viewing add `--spectator`.
 
 From another terminal launch `playrelay run GAME --ticket "$ADAPTER" --render` with that adapter path (Unreal; use `--window` for a rendered Godot game). For a supported Unreal binding add `--first-person` or `--audio` as needed. Run `playrelay call "$PLAYER" observe` or connect an MCP client with `playrelay mcp "$PLAYER"`. Do not start a second managed broker for the same game.
 

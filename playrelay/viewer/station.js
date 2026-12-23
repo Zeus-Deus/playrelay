@@ -1,8 +1,14 @@
 "use strict";
 
-// Keep both capabilities out of URLs, storage and other windows.
+// Keep both capabilities out of storage and other windows. A loopback invitation works
+// once, so remove it. A shared one works only for its owner's account: leave it in the
+// address, so a reload or "Open in Safari" continues the game.
 const invite = location.hash.slice(1);
-history.replaceState(null, "", "/");
+const shared = location.protocol === "https:";
+if (!shared) history.replaceState(null, "", "/");
+const ended = shared
+  ? "Opened on another page, or the game was stopped. Reload to continue here."
+  : "Start the viewer again for a new link.";
 const $ = selector => document.querySelector(selector);
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 let session;
@@ -80,7 +86,7 @@ async function post(path, data = {}, token = session) {
   });
   if (response.status === 403) {
     closed = true;
-    disconnect("Closed", "Start the viewer again for a new link.");
+    disconnect("Closed", ended);
   }
   return response;
 }
@@ -513,7 +519,17 @@ setInterval(() => {
 
 async function openStation() {
   try {
-    const response = await post("/open", {}, invite);
+    let response;
+    while (!response) {
+      try {
+        response = await post("/open", {}, invite);
+      } catch (error) {
+        // The reply may be lost on a slow link. Only a shared invitation can be sent again.
+        if (!shared) throw error;
+        status("Connecting", "Reaching the game's computer…");
+        await pause(1000);
+      }
+    }
     if (!response.ok) throw new Error();
     const page = await response.json();
     session = page.session;
@@ -525,7 +541,7 @@ async function openStation() {
     observe();
     stream();
   } catch {
-    status("Closed", "Start the viewer again for a new link.");
+    status("Closed", shared ? "This link has expired. Ask for a new one." : ended);
   }
 }
 openStation();

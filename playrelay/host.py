@@ -52,7 +52,7 @@ def preview(args):
                     flush=True,
                 )
 
-            serve(viewer, port=args.port, ready=ready)
+            serve(viewer, port=args.port, share=args.share, ready=ready)
     except KeyboardInterrupt:
         pass
     finally:

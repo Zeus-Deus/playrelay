@@ -70,6 +70,8 @@ def verify(dist):
                 "playrelay/projects/migration.py",
                 "playrelay/gpu.py",
                 "playrelay/web.py",
+                "playrelay/tailnet.py",
+                "playrelay/child.py",
                 "playrelay/_assets/web/package.json",
                 "playrelay/_assets/web/relay.mjs",
                 "playrelay/_assets/web/relay.d.mts",

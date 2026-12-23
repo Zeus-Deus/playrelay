@@ -1,9 +1,9 @@
-# Keep a local preview open
+# Keep a preview open
 
 Use one private broker while iterating on a trusted development build. The browser displays the native game's JPEG stream. It doesn't run the game or give the agent keyboard or mouse access.
 
 1. Start `playrelay preview` in its own terminal. Keep it running.
-2. Open the **one-use link** printed there in a local browser within two minutes. Keep this tab open. **Offline** is normal before the first game attaches.
+2. Open the printed link and keep this tab open. An `https://` link opens on [any of your Tailscale devices](#open-it-on-another-device) within 15 minutes. A `127.0.0.1` link opens once, on this computer, within two minutes. **Offline** is normal before the first game attaches.
 3. Set `TICKET` in another terminal to the printed `adapter_ticket` **path**. Don't open or paste the ticket contents. For an [initialized Unreal project](projects.md), run:
 
    ```sh
@@ -12,9 +12,21 @@ Use one private broker while iterating on a trusted development build. The brows
 
 4. Stop **the game launch**, not `preview`. Wait for the page to go offline, then run the same command again. The open page waits for the next game on that broker, even when frame numbering starts over. Take control again explicitly. Stop `preview` with Ctrl+C when finished.
 
-For a native window, replace `--render` with `--window` on a supported adapter. To use an **existing** session rather than start another broker, run `playrelay view` with the path to its `human.json` or `spectator.json`. A spectator can't take control. A separate viewer needs its own invitation. For a remote game host, use `--port` plus `--forwarded-port` with an SSH loopback tunnel; see [running PlayRelay](running.md). Do not open the adapter ticket in `view`, and do not use `preview` for an already-started MCP session.
+For a native window, replace `--render` with `--window` on a supported adapter. To use an **existing** session rather than start another broker, run `playrelay view` with the path to its `human.json` or `spectator.json`. A spectator can't take control. A separate viewer needs its own invitation. Do not open the adapter ticket in `view`, and do not use `preview` for an already-started MCP session.
 
-**Keep the link private.** Its fragment is a short-lived credential. The station removes it from the address bar and keeps the browser session only in memory. Refreshing or closing the page loses that session. A different broker needs a new station and link, even on the same port. Never forward the broker or expose the viewer publicly.
+**Keep the link private.** Its fragment is a credential. The browser session stays only in memory. For a `127.0.0.1` link the station removes the fragment from the address bar, and refreshing or closing the page loses that session. A different broker needs a new station and link, even on the same port. Never forward the broker or expose the viewer publicly.
+
+## Open it on another device
+
+`preview`, `view` and `watch` use Tailscale when this computer has it. The link then works on your phone or another computer without a tunnel. The station still listens on loopback only. A foreground `tailscale serve` process lends it one HTTPS port and stops with it; other mappings are left alone.
+
+- **Who can open it:** devices signed in to the same Tailscale account as this computer, and only with the full link. Other tailnet users, shared or tagged devices and the public internet are refused. Tailscale Funnel is never used.
+- **Reload and switch devices:** open the same link again. The newest page takes over, the older one closes and any held control returns to the agent.
+- **Choose explicitly:** `--share local` keeps the link on this computer. `--share tailnet` fails instead of falling back. The default, `auto`, falls back to a local link and prints the reason to stderr.
+
+Setup, once per tailnet: turn on MagicDNS and HTTPS certificates in the Tailscale admin console. Once per computer: run `sudo tailscale set --operator=$USER`. A tagged computer has no owner account, so it only gives local links. HTTPS certificates put the computer's name in public certificate logs.
+
+Without Tailscale, use an [SSH tunnel](running.md#encrypted-forwarding).
 
 ## Drive
 

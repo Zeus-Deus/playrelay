@@ -14,6 +14,7 @@ from io import BytesIO
 from pathlib import Path
 
 from playrelay import gpu
+from playrelay.child import bound
 from playrelay.client import Client, RelayError
 from playrelay.contracts import verify_extensions
 from playrelay.managed import ManagedPlayer
@@ -25,28 +26,11 @@ from playrelay.projects.updates import recover, transition
 from playrelay.version import RELEASE
 from playrelay.wire import in_use
 
-# Runs between fork and the real program, which keeps this PID. The kernel then stops that
-# program if the launcher dies without cleaning up, so a crash cannot leave a game behind.
-# This covers the direct child only: compilers started by a build script finish on their own.
-_BOUND = """
-import os, signal, sys
-try:
-    import ctypes
-    ctypes.CDLL(None).prctl(1, signal.SIGTERM)
-except Exception:
-    pass  # Best effort. The launcher's own cleanup does not depend on it.
-if os.getppid() != int(sys.argv[1]):
-    sys.exit(1)
-os.execvp(sys.argv[2], sys.argv[2:])
-"""
-
 
 @contextmanager
 def _child(command, cwd, *, stdio=False, output=None, errors=None, lease=None, slot=None):
-    if sys.platform == "linux":
-        command = [sys.executable, "-IBS", "-c", _BOUND, str(os.getpid()), *command]
     with subprocess.Popen(
-        command,
+        bound(command),
         cwd=cwd,
         pass_fds=tuple(fd for fd in (lease, slot) if fd is not None),
         start_new_session=True,

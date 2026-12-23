@@ -52,6 +52,8 @@ class Peer:
 
 
 class Viewer(TestCase):
+    proxied = {}  # Headers a trusted proxy adds, for the shared variant of these tests.
+
     def setUp(self):
 
         self.peer = Peer()
@@ -224,6 +226,7 @@ class Viewer(TestCase):
                 "/takeover",
                 b'{"seq":2,"seq":1}',
                 {
+                    **self.proxied,
                     "Origin": self.origin,
                     "Authorization": "Bearer " + token,
                     "Content-Type": "application/json",

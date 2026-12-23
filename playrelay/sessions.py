@@ -304,5 +304,10 @@ def run(options):
         if not 0 <= options.port <= 65535:
             raise RelayError("invalid_port")
         viewer = Spectator(options.owner_id)
-        serve(cast(Client, viewer), port=options.port, ready=lambda url: print(url, flush=True))
+        serve(
+            cast(Client, viewer),
+            port=options.port,
+            share=options.share,
+            ready=lambda url: print(url, flush=True),
+        )
     return 0

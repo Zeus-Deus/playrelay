@@ -89,7 +89,7 @@ class Host(unittest.TestCase):
     def test_terminal_preview_holds_one_session_and_revokes_it_on_stop(self):
         with tempfile.TemporaryDirectory() as home:
             with subprocess.Popen(
-                [sys.executable, "-IB", ROOT, "preview"],
+                [sys.executable, "-IB", ROOT, "preview", "--share", "local"],
                 env={**os.environ, "HOME": home},
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,

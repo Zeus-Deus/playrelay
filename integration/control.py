@@ -52,6 +52,8 @@ async def station(game, role, *options):
         "playrelay",
         "view",
         game.session / f"{role}.json",
+        "--share",
+        "local",
         *options,
         stdout=asyncio.subprocess.PIPE,
         cwd=ROOT,

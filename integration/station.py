@@ -45,7 +45,10 @@ def command(*args):
 def preview(browser, role="human", **options):
     with tempfile.TemporaryDirectory() as home:
         session = Path(home) / "session"
-        with command("broker", session) as ready, command("view", session / f"{role}.json") as invitation:
+        with (
+            command("broker", session) as ready,
+            command("view", session / f"{role}.json", "--share", "local") as invitation,
+        ):
             assert json.loads(ready)["ready"]
             errors = []
             page = browser.new_page(**options)

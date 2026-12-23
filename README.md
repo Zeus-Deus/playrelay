@@ -89,7 +89,7 @@ Tested on Linux with Unreal 5.9.0, Godot 4.8 and Bevy 0.20.1. The managed player
 | Explain a refusal | [Diagnostics](integration/diagnostics.py) | Compare player feedback with the inspector's event route and rolling timing samples. |
 | Reproduce and correct an interaction | [Simulation lab](integration/lab.py) · [Fresh-process check](integration/regression.py) | Signal Garden only: compare a recorded failure with a rule change, then verify the result in play. |
 | Scale a test | [Parallel workers](integration/parallel.py) · [MCP campaign](integration/campaign.py) | Separate Unreal processes and tickets. Speed changes affect fixed game steps, not all of Unreal. |
-| Watch from another browser | [Station](docs/station.md) · [SSH test](integration/tunnel.py) | Local JPEG stream, opt-in Unreal audio and authenticated loopback forwarding. No public service or WAN performance claim. |
+| Play from another device | [Station](docs/station.md#open-it-on-another-device) · [Tailscale test](integration/tailnet.py) · [SSH test](integration/tunnel.py) | One private link for your own Tailscale devices, or an SSH tunnel. JPEG stream, opt-in Unreal audio. No public service or WAN performance claim. |
 | Route to an unseen goal | [Pilotage](integration/pursuit.py) | Observed routes, three lights and a gate. Bounded decisions, not a general pathfinder. |
 | Record a playtest | [Diagnostics](docs/diagnostics.md) | Private inspector samples and classified log warnings. Not a player tool. |
 | Ship without the bridge | [Retail test](integration/retail.py) · [Depot staging](integration/depot.py) | Linux Shipping build and offline SteamPipe preview preparation, not a Steam release. |

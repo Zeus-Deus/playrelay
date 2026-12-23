@@ -106,7 +106,7 @@ async def exercise(binary, compose, home):
         async with (
             child(binary, left, env=env) as first,
             child(binary, right, env=env) as second,
-            child(*CLI, "watch", one["owner_id"], env=env) as viewer,
+            child(*CLI, "watch", one["owner_id"], "--share", "local", env=env) as viewer,
         ):
             before, idle = await asyncio.gather(attached(a), attached(b))
             require(before["lease"] != idle["lease"], "games share a lease")

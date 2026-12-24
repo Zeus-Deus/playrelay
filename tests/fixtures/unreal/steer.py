@@ -126,19 +126,31 @@ def recall(game):
     # The gate was in view at the start. From here something hides it: look there once, then say so.
     end = hand.ending(hand.steer(ticks=400, face="gate"))
     require(end["reason"] == "lost", end)
-    end = hand.ending(hand.steer(ticks=300, face="gem", move="forward"))
+    # Walking to where it was brings it back into view.
+    end = hand.ending(hand.steer(ticks=600, face="gate", move="forward"))
+    require(end["reason"] == "reached", end)
+    # On the way back an unmarked block hides the gem and stops the player square on.
+    end = hand.ending(hand.steer(ticks=600, face="gem", move="forward"))
+    require(end["reason"] == "stuck", end)
+    # Turn round, slide off the block and walk to the other door from memory.
+    require("behind" in {e["id"] for e in hand.client.call("observe")["recalled"]}, "behind was forgotten")
+    end = hand.ending(hand.steer(ticks=600, face="behind", move="forward"))
+    require(end["reason"] == "reached", end)
+    plan = hand.client.call("pursue", lease=hand.lease, target="behind", use="interact", limit=3)
+    done = hand.client.call("progress", id=plan["id"], timeout_ms=20000)
+    require(done["reason"] == "target_used", done)
+    # From this side nothing is in the way of the gem. Once taken, it is no memory either.
+    end = hand.ending(hand.steer(ticks=600, face="gem", move="forward"))
     require(end["reason"] == "reached", end)
     hand.client.call("act", lease=hand.lease, action="interact", target="gem")
     time.sleep(0.2)
     view = hand.client.call("observe")
     require("gem" not in {e["id"] for e in view["entities"] + view["recalled"]}, view)
-    plan = hand.client.call("pursue", lease=hand.lease, target="behind", use="interact", limit=3)
-    done = hand.client.call("progress", id=plan["id"], timeout_ms=20000)
-    require(done["reason"] == "target_used", done)
     return {
         "stopped_in_front": True,
         "looked_back": True,
         "hidden_is_lost": True,
+        "blocked_is_stuck": True,
         "taken_is_forgotten": True,
         "returned_to": "behind",
     }
@@ -168,7 +180,7 @@ def slow(game):
 def stiff(game):
     """The camera cannot tilt past five degrees. Say so, and keep later turns right."""
     hand = Hand(game)
-    end = hand.ending(hand.steer(ticks=400, pitch=-40))
+    end = hand.ending(hand.steer(ticks=400, pitch=-40))  # The room is too short to also walk.
     require(end["reason"] == "limited", end)
     require(hand.me()["pitch"] > -6, hand.me())
     turned = hand.turn(45)

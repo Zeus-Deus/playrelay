@@ -80,6 +80,7 @@ public:
     enum class EResult : uint8 { Turning, Faced, Blocked, Limited };
 
     bool IsActive() const { return bActive; }
+    double Remaining() const { return bActive ? FMath::Abs(FRotator::NormalizeAxis(Target - Heading)) : 0; }
     bool NeedsView() const { return bActive && (Learned == 0 ? Sent == 0 || Sent == Nudge : Settling()); }
     void Stop() { bActive = false; }
     void Forgive() { bFailed = false; }
@@ -206,12 +207,14 @@ class FSteer
     uint64 Frame = 0;
     TOptional<FVector> Mark; // Where the player last made headway.
     int32 Pushing = 0;
-    double Stride = 0; // The longest way covered between two checks. Games differ in scale.
+    double Stride = 0; // The usual way covered between two checks. Games differ in scale.
     FVector Before = FVector::ZeroVector;
+    int32 Arrived = 0; // Checks since the player got there.
+    bool bRemembered = false; // The faced target was a memory at the last check.
     bool bHold = false; // At a remembered place: look around on the spot instead of circling it.
     bool bSeen = false; // The faced target was in view after the last turn ended.
 
-    static constexpr int32 Refresh = 6, Patience = 15, Finish = 120; // Something may pass in front for a second.
+    static constexpr int32 Refresh = 6, Patience = 15, Settle = 10, Finish = 120; // Something may pass in front for a second.
 
     // In view, or remembered from this seat.
     static const FJsonObject* Find(const FJsonObject& Snapshot, const FString& Id, bool bMemory = true)
@@ -247,11 +250,15 @@ class FSteer
         }
         (*Self)->TryGetNumberField(TEXT("z"), Place.Z);
         if (Mark)
-            Stride = FMath::Max(Stride, FVector::Distance(Before, Place));
+        {
+            // A fall or a teleport is no stride. Let one outlier count for little, and not for long.
+            const double Way = FVector::Distance(Before, Place);
+            Stride = Stride > 0 ? FMath::Max(FMath::Min(Way, 3 * Stride), .98 * Stride) : Way;
+        }
         Before = Place;
         // Headway is a small part of a second's walk. A player still turning has not set off yet.
         const double Least = FMath::Min(15., .2 * Stride * Rate / Refresh);
-        if (!Mark || bHold || Yaw.IsActive() || FVector::Distance(*Mark, Place) > Least)
+        if (!Mark || bHold || Yaw.Remaining() > 20 || FVector::Distance(*Mark, Place) > Least)
         {
             Mark = Place;
             Pushing = 0;
@@ -322,7 +329,8 @@ public:
         Left = 0;
         Missing = 0;
         Mark.Reset();
-        bHold = false;
+        Arrived = 0;
+        bHold = bRemembered = false;
     }
 
     // One closing event per wish. Empty when nothing was running.
@@ -411,7 +419,9 @@ public:
             }
             const bool bReached = Reached(*Snapshot);
             bHold |= bReached;
-            if (bReached && (Left <= Refresh || !(Yaw.IsActive() || Pitch.IsActive())))
+            Arrived = !bReached ? 0 : bCheck ? Arrived + 1 : Arrived;
+            // Someone who keeps pacing is never quite centred. Do not wait for that.
+            if (bReached && (Left <= Refresh || Arrived > Settle || !(Yaw.IsActive() || Pitch.IsActive())))
             {
                 // Walking up to something ends in front of it, facing it, not past it.
                 Trouble.Reset();
@@ -428,16 +438,23 @@ public:
                     return 0;
                 }
                 bHold = bReached;
+                const bool bWasRemembered = bRemembered;
+                bRemembered = false;
                 bSeen = !Face.IsEmpty() && Find(*Snapshot, Face, false);
                 if (!Face.IsEmpty() && !bSeen)
                 {
                     const FJsonObject* Memory = Find(*Snapshot, Face);
-                    if (!Memory)
+                    bRemembered = Memory != nullptr;
+                    if (!Memory && bWasRemembered)
                         Missing = Patience; // The player can see that it is gone.
-                    else
+                    else if (Memory)
                         Memory->TryGetBoolField(TEXT("here"), bHold);
                 }
-                if (!Face.IsEmpty())
+                // On the way to a remembered place there is nothing to miss yet. Being stuck ends that too.
+                const bool bOnTheWay = bRemembered && !bHold && (Move & Up);
+                if (!Face.IsEmpty() && bOnTheWay && View.bValid)
+                    Track(*Snapshot, View, 3, false);
+                else if (!Face.IsEmpty())
                     Missing = View.bValid && Track(*Snapshot, View, 3, false) && Missing < Patience ? 0 : Missing + 1;
                 if (Missing >= Patience)
                 {

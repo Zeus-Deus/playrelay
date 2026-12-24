@@ -212,7 +212,10 @@ class FSteer
     TOptional<double> Closest; // To the faced target, during this walk.
     FVector Goal = FVector::ZeroVector; // Where the target was then.
     int32 Astray = 0;                   // Checks since it last came closer.
+    int32 Turning = 0;                  // Checks spent turning round before it set off.
     bool bSetOff = false;               // It came closer at least once.
+    FString Quarry;                     // Whom the count is about, and which way the player walked.
+    uint8 Course = 0;
     int32 Arrived = 0; // Checks since the player got there.
     bool bRemembered = false; // The faced target was a memory at the last check.
     bool bHold = false; // At a remembered place: look around on the spot instead of circling it.
@@ -276,21 +279,23 @@ class FSteer
     {
         double Distance;
         if (!(Move & Up) || !Target || !Target->TryGetNumberField(TEXT("distance"), Distance))
-        {
-            Closest.Reset();
             return false;
-        }
         if (!Closest)
+        {
             bSetOff = false;
+            Turning = 0;
+        }
         const bool bCloser = Closest && Distance < *Closest - .1 * Stride;
         bSetOff |= bCloser;
-        // Following someone who walks on is headway too. A player still turning has not set off yet.
+        // Following someone who walks on is headway too. A player still turning has not set off yet,
+        // but one who circles is always turning, so that excuse runs out.
+        const bool bTurning = !bSetOff && Yaw.Remaining() > 20 && (Turning += Refresh) <= 3 * Rate;
         FVector Place = Goal;
         Target->TryGetNumberField(TEXT("x"), Place.X);
         Target->TryGetNumberField(TEXT("y"), Place.Y);
         Target->TryGetNumberField(TEXT("z"), Place.Z);
         const bool bWalksOn = FVector::Distance(Goal, Place) > Stride;
-        if (!Closest || bHold || bWalksOn || bCloser || (!bSetOff && Yaw.Remaining() > 20))
+        if (!Closest || bHold || bWalksOn || bCloser || bTurning)
         {
             Closest = Distance;
             Goal = Place;
@@ -362,7 +367,6 @@ public:
         Left = 0;
         Missing = 0;
         Mark.Reset();
-        Closest.Reset();
         Arrived = 0;
         bHold = bRemembered = false;
     }
@@ -406,8 +410,6 @@ public:
         Missing = 0;
         if (bFace)
         {
-            if (Face != Name)
-                Closest.Reset();
             Face = Name;
             Track(Snapshot, View, 0, true);
         }
@@ -420,12 +422,22 @@ public:
         if (bMove)
         {
             if (Move != Ways[Way])
-            {
                 Mark.Reset();
-                Closest.Reset();
-            }
             Move = Ways[Way];
         }
+        // Several short walks to one target are one walk, unless something else moved the player in between.
+        const TSharedPtr<FJsonObject>* Self;
+        FVector Place = Before;
+        if (Snapshot.TryGetObjectField(TEXT("self"), Self))
+        {
+            (*Self)->TryGetNumberField(TEXT("x"), Place.X);
+            (*Self)->TryGetNumberField(TEXT("y"), Place.Y);
+            (*Self)->TryGetNumberField(TEXT("z"), Place.Z);
+        }
+        if (Face != Quarry || Move != Course || FVector::Distance(Before, Place) > 5 * Stride)
+            Closest.Reset();
+        Quarry = Face;
+        Course = Move;
         Left = Ticks;
         Grace = Finish;
         LookIn = 0; // Check on the next step, so nobody walks into what he already stands at.
@@ -475,6 +487,7 @@ public:
                 {
                     Trouble.Reset();
                     Ended = End(TEXT("stuck"));
+                    Closest.Reset(); // Said once. Another try gets its own three seconds.
                     return 0;
                 }
                 bHold = bReached;

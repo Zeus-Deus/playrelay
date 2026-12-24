@@ -1,7 +1,7 @@
 {
   "FileVersion": 3,
-  "Version": 9,
-  "VersionName": "0.6.0",
+  "Version": 10,
+  "VersionName": "0.6.1",
   "FriendlyName": "PlayRelay",
   "Description": "Tick-driven semantic play and diagnostics for opt-in development games.",
   "Category": "Testing",

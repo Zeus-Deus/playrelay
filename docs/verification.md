@@ -2,13 +2,18 @@
 
 These are local results on Linux x86-64, not hosted CI results. Run the [build steps](running.md) first. Use a new private `RUN` directory for each batch. Run the native keyboard check in a private desktop, not against another person's active window.
 
+## Unreal without IPv6 · 0.6.1
+
+- `playrelay run --check` started a Unreal 5.9.0 test game on Linux in an isolated network. With IPv6 off, 0.6.0 exited at startup. 0.6.1 connected over IPv4 to the shared cache. Without an installed cache server it fell back to a cache in memory. With IPv6 on, the launch is unchanged. No cache server was left running.
+- `tests/fixtures/unreal/steer.py --case shelf` now also retries from right below something out of reach and repeats short walks there. Both end as `stuck`.
+
 ## Free look, a private seat per chat and the player's picture · 0.6.0
 
 - `tests/fixtures/unreal/steer.py` ran all eight cases on Unreal 5.9.0 with NullRHI: turning while walking, remembered places, walls, something overhead, following, ten frames a second, a limited camera and a scene that takes the controls. The largest turn is 3 degrees per tick. The older one-step control turned up to 45 degrees in one tick.
 - Private copies of three first-person games turned 90 and -45 degrees to within 0.1 degree. After takeover the view stood still, the player drifted at most 1.2 cm and the old lease was refused.
 - A model without instructions about the controls played one rendered game twice for a few minutes. With distances only it stood still for 72% of the time and never recognised the place. With `frame` and `see_ms` it followed a marked trail through a cave, and stood still for 52%. These are two single runs, not a benchmark. The remaining pauses mostly fall between moves. The second run used the build just before the final following fix.
 - `tests/test_seats.py` covers the private seats. No long session with several chats was measured.
-- Known limits: only the Unreal adapter has `steer`. Repeating short walks below something out of reach can circle until each walk's time is up. Scripts that walk one step at a time still stop between steps.
+- Known limits: only the Unreal adapter has `steer`. Scripts that walk one step at a time still stop between steps.
 
 ## One link for your other devices · 0.5.2
 

@@ -7,6 +7,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
+from playrelay.projects import unreal_cache
 from playrelay.wire import RelayError
 
 
@@ -15,6 +16,11 @@ class Launch:
     game: list
     build: list | None = None
     cargo_target: str | None = None
+    shared_cache: bool = False
+
+    def command(self, owner):
+        """Ask right before the start: a cache server comes and goes during a long build."""
+        return [*self.game, *unreal_cache.flags(owner)] if self.shared_cache else self.game
 
     def built(self, stream):
         if self.cargo_target is None:
@@ -131,7 +137,7 @@ def plan(project, config, options, ticket):
         if not options.window:
             command.append("-RenderOffscreen" if options.render else "-nullrhi")
             command.extend(["-NonRealtimeAudio", "-ExecCmds=t.MaxFPS 30"] if audio else ["-nosound"])
-        return Launch(command, build)
+        return Launch(command, build, shared_cache=True)
     if project.engine == "godot":
         godot = _executable(
             options.runtime or os.environ.get("GODOT") or shutil.which("godot4") or shutil.which("godot")

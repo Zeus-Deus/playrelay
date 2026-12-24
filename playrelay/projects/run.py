@@ -330,7 +330,7 @@ def launch(options, ready):
                 )
             game = children.enter_context(
                 _child(
-                    recipe.game,
+                    recipe.command(os.getpid()),
                     project.root,
                     output=log,
                     errors=log,

@@ -181,6 +181,12 @@ def shelf(game):
     view = hand.client.call("observe")
     require(end["reason"] == "stuck", (begin, end, view["self"], view["recalled"]))
     start, stop = begin["tick"], end["tick"]
+    # Trying once more from right below it is no reason to circle until the time is up.
+    end = hand.ending(hand.steer(ticks=600, face="prize", move="forward"))
+    require(end["reason"] == "stuck", ("retry", end))
+    # Neither are walks too short to notice it on their own.
+    ends = [hand.ending(hand.steer(ticks=120, face="prize", move="forward"))["reason"] for _ in range(4)]
+    require("stuck" in ends, ("short walks", ends))
     # Asking again and again is still the same walk.
     hand.steer(ticks=60, move="back", see_ms=3000)
     for _ in range(8):

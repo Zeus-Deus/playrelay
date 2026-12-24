@@ -94,6 +94,14 @@ void ALatchMode::BeginPlay()
         if (FParse::Param(FCommandLine::Get(), TEXT("LatchStiff")))
             PC->PlayerCameraManager->ViewPitchMin = -5;
     }
+    if (FParse::Param(FCommandLine::Get(), TEXT("LatchHigh")))
+    {
+        // On a shelf: in view from afar, hidden from below and never within reach.
+        const FVector Shelf = Pawn->GetActorLocation() + FVector(900, 60, 360);
+        Door(0, 0, nullptr)->SetActorTransform(FTransform(FRotator::ZeroRotator, Shelf, FVector(.8, .8, .2)));
+        Door(0, 0, TEXT("PlayRelay:prize"))
+            ->SetActorTransform(FTransform(FRotator::ZeroRotator, Shelf + FVector(0, 0, 40), FVector(.3)));
+    }
     UE_LOG(LogTemp, Display, TEXT("Latch: ready"));
 }
 

@@ -63,7 +63,7 @@ python3 -B -m playrelay init "$project" --extension
 PYTHONPATH=. python3 -B tests/fixtures/unreal/extension.py --engine "$UE" --project "$project" --out "$work/auto" --auto
 PYTHONPATH=. python3 -B tests/fixtures/unreal/extension.py --engine "$UE" --project "$project" --out "$work/project"
 PYTHONPATH=. python3 -B tests/fixtures/unreal/extension.py --engine "$UE" --project "$project" --out "$work/plan" --plan
-for case in steady recall wall slow stiff scene; do
+for case in steady recall wall shelf slow stiff scene; do
   PYTHONPATH=. python3 -B tests/fixtures/unreal/steer.py --engine "$UE" --project "$project" --out "$work/$case" --case "$case"
 done
 ```

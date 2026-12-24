@@ -171,6 +171,18 @@ def wall(game):
     return {"stuck_after_ticks": end["tick"] - begin["tick"]}
 
 
+def shelf(game):
+    """Walk to something that turns out to be overhead. Give up below it instead of circling."""
+    hand = Hand(game)
+    view = hand.client.call("observe")
+    require("prize" in {e["id"] for e in view["entities"]}, view)
+    begin = hand.steer(ticks=600, face="prize", move="forward")
+    end = hand.ending(begin)
+    view = hand.client.call("observe")
+    require(end["reason"] == "stuck", (begin, end, view["self"], view["recalled"]))
+    return {"gave_up_after_ticks": end["tick"] - begin["tick"]}
+
+
 def slow(game):
     """Ten frames a second: six controller steps share each picture."""
     hand = Hand(game)
@@ -205,6 +217,7 @@ CASES = {
     "steady": (steady, []),
     "recall": (recall, ["-LatchLow"]),
     "wall": (wall, []),
+    "shelf": (shelf, ["-LatchHigh"]),
     "slow": (slow, []),
     "stiff": (stiff, ["-LatchLow", "-LatchStiff"]),
     "scene": (scene, ["-LatchScene"]),

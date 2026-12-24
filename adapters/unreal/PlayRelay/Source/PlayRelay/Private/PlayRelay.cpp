@@ -272,6 +272,10 @@ public:
         if (Op == TEXT("observe"))
         {
             auto Snapshot = Stamp(World.Observe());
+            // Nearest first. The controller itself keeps the full list, so a far target is not lost on the way.
+            const TArray<TSharedPtr<FJsonValue>>* Recalled;
+            if (Snapshot->TryGetArrayField(TEXT("recalled"), Recalled) && Recalled->Num() > 16)
+                Snapshot->SetArrayField(TEXT("recalled"), TArray<TSharedPtr<FJsonValue>>(Recalled->GetData(), 16));
             Snapshot->RemoveField(TEXT("lease"));
             Snapshot->SetBoolField(TEXT("steering"), Steer.IsRunning());
             if ((bPlayer || Role == TEXT("developer")) && Driver == EDriver::Agent)

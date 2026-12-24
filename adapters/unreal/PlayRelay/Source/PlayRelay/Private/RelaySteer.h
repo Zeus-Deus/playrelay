@@ -209,6 +209,8 @@ class FSteer
     int32 Pushing = 0;
     double Stride = 0; // The usual way covered between two checks. Games differ in scale.
     FVector Before = FVector::ZeroVector;
+    TOptional<double> Closest; // To the faced target, during this walk.
+    int32 Astray = 0;          // Checks since it last came closer.
     int32 Arrived = 0; // Checks since the player got there.
     bool bRemembered = false; // The faced target was a memory at the last check.
     bool bHold = false; // At a remembered place: look around on the spot instead of circling it.
@@ -265,6 +267,24 @@ class FSteer
         }
         Pushing += Refresh;
         return Pushing > Rate;
+    }
+
+    // Something overhead or behind glass can be walked around forever. Three seconds without coming closer is enough.
+    bool GetsNoCloser(const FJsonObject* Target, int32 Rate)
+    {
+        double Distance;
+        if (!(Move & Up) || !Target || !Target->TryGetNumberField(TEXT("distance"), Distance))
+        {
+            Closest.Reset();
+            return false;
+        }
+        if (!Closest || bHold || Distance < *Closest - .1 * Stride)
+        {
+            Closest = Distance;
+            Astray = 0;
+        }
+        Astray += Refresh;
+        return Astray > 3 * Rate;
     }
 
     bool Reached(const FJsonObject& Snapshot) const
@@ -329,6 +349,7 @@ public:
         Left = 0;
         Missing = 0;
         Mark.Reset();
+        Closest.Reset();
         Arrived = 0;
         bHold = bRemembered = false;
     }
@@ -388,6 +409,7 @@ public:
             Move = Ways[Way];
         }
         Left = Ticks;
+        Closest.Reset();
         Grace = Finish;
         LookIn = 0; // Check on the next step, so nobody walks into what he already stands at.
         return {};
@@ -431,7 +453,8 @@ public:
             if (bCheck)
             {
                 LookIn = Refresh;
-                if (GetsNowhere(*Snapshot, Ease.Rate))
+                const bool bNowhere = GetsNowhere(*Snapshot, Ease.Rate); // Both keep count.
+                if (GetsNoCloser(Face.IsEmpty() ? nullptr : Find(*Snapshot, Face), Ease.Rate) || bNowhere)
                 {
                     Trouble.Reset();
                     Ended = End(TEXT("stuck"));
@@ -445,10 +468,12 @@ public:
                 {
                     const FJsonObject* Memory = Find(*Snapshot, Face);
                     bRemembered = Memory != nullptr;
-                    if (!Memory && bWasRemembered)
-                        Missing = Patience; // The player can see that it is gone.
-                    else if (Memory)
+                    if (Memory)
                         Memory->TryGetBoolField(TEXT("here"), bHold);
+                    else if (bWasRemembered)
+                        Missing = Patience; // The player can see that it is gone.
+                    else
+                        bHold = true; // Gone a moment ago. Stand and look before walking on.
                 }
                 // On the way to a remembered place there is nothing to miss yet. Being stuck ends that too.
                 const bool bOnTheWay = bRemembered && !bHold && (Move & Up);

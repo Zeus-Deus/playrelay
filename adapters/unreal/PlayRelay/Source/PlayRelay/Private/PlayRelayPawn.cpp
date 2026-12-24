@@ -112,7 +112,6 @@ FObject FPawnWorld::Observe() const
             }
             Behind.Sort([](const TSharedPtr<FJsonValue>& A, const TSharedPtr<FJsonValue>& B)
                 { return A->AsObject()->GetNumberField(TEXT("distance")) < B->AsObject()->GetNumberField(TEXT("distance")); });
-            Behind.SetNum(FMath::Min(Behind.Num(), 16));
             Data->SetArrayField(TEXT("recalled"), MoveTemp(Behind));
         }
         if (Offers)

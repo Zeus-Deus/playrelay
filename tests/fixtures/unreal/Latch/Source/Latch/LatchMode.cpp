@@ -80,6 +80,12 @@ void ALatchMode::BeginPlay()
             Actor->Tags.Add(FName(Tag));
         return Actor;
     };
+    if (FParse::Param(FCommandLine::Get(), TEXT("LatchGuide")))
+    {
+        Guide = Door(500, 0, TEXT("PlayRelay:guide"));
+        Guide->SetActorScale3D(FVector(.5));
+        return;
+    }
     Door(1100, 0, TEXT("PlayRelay:gate"));
     Door(1600, 0, TEXT("PlayRelay:exit"))->bLocked = true;
     Door(600, -200, TEXT("PlayRelay:hidden"))->SetActorHiddenInGame(true);
@@ -109,6 +115,13 @@ void ALatchMode::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
     TickBinding(DeltaSeconds);
+    if (auto* PC = GetWorld()->GetFirstPlayerController(); Guide && PC && PC->GetPawn())
+    {
+        // Someone to follow, who keeps the same lead whatever the player's speed.
+        const double Lead = PC->GetPawn()->GetActorLocation().X + 500;
+        if (Lead > Guide->GetActorLocation().X)
+            Guide->SetActorLocation(FVector(Lead, Guide->GetActorLocation().Y, Guide->GetActorLocation().Z));
+    }
     if (GetWorld()->GetTimeSeconds() > 5 && FParse::Param(FCommandLine::Get(), TEXT("LatchTimedRun")))
     {
         UE_LOG(LogTemp, Display, TEXT("Latch: timed run completed"));

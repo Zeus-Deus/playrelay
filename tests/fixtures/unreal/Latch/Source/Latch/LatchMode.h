@@ -46,5 +46,7 @@ private:
     void BuildRooms(const FVector& Start);
     TOptional<FVector> Shutter;
     void DropShutter();
+    UPROPERTY()
+    TObjectPtr<ALatchDoor> Guide;
     double SceneStart = -1, SceneEnd = 0;
 };

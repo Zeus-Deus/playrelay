@@ -180,7 +180,25 @@ def shelf(game):
     end = hand.ending(begin)
     view = hand.client.call("observe")
     require(end["reason"] == "stuck", (begin, end, view["self"], view["recalled"]))
-    return {"gave_up_after_ticks": end["tick"] - begin["tick"]}
+    start, stop = begin["tick"], end["tick"]
+    # Asking again and again is still the same walk.
+    hand.steer(ticks=60, move="back", see_ms=3000)
+    for _ in range(8):
+        reply = hand.steer(ticks=300, face="prize", move="forward", see_ms=1500)
+        if reply.get("ended"):
+            break
+    require(reply.get("ended") == "stuck", reply)
+    return {"gave_up_after_ticks": stop - start}
+
+
+def follow(game):
+    """Follow someone who never lets the player come closer. That is not being stuck."""
+    hand = Hand(game)
+    begin = hand.steer(ticks=400, face="guide", move="forward")
+    end = hand.ending(begin)
+    walked = hand.client.call("observe")["self"]["x"] - begin["view"]["self"]["x"]
+    require(end["reason"] in ("done", "time") and walked > 1000, (end, walked))
+    return {"followed_for_ticks": end["tick"] - begin["tick"], "walked": round(walked)}
 
 
 def slow(game):
@@ -218,6 +236,7 @@ CASES = {
     "recall": (recall, ["-LatchLow"]),
     "wall": (wall, []),
     "shelf": (shelf, ["-LatchHigh"]),
+    "follow": (follow, ["-LatchGuide"]),
     "slow": (slow, []),
     "stiff": (stiff, ["-LatchLow", "-LatchStiff"]),
     "scene": (scene, ["-LatchScene"]),

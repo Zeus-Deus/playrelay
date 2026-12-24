@@ -210,7 +210,9 @@ class FSteer
     double Stride = 0; // The usual way covered between two checks. Games differ in scale.
     FVector Before = FVector::ZeroVector;
     TOptional<double> Closest; // To the faced target, during this walk.
-    int32 Astray = 0;          // Checks since it last came closer.
+    FVector Goal = FVector::ZeroVector; // Where the target was then.
+    int32 Astray = 0;                   // Checks since it last came closer.
+    bool bSetOff = false;               // It came closer at least once.
     int32 Arrived = 0; // Checks since the player got there.
     bool bRemembered = false; // The faced target was a memory at the last check.
     bool bHold = false; // At a remembered place: look around on the spot instead of circling it.
@@ -278,9 +280,20 @@ class FSteer
             Closest.Reset();
             return false;
         }
-        if (!Closest || bHold || Distance < *Closest - .1 * Stride)
+        if (!Closest)
+            bSetOff = false;
+        const bool bCloser = Closest && Distance < *Closest - .1 * Stride;
+        bSetOff |= bCloser;
+        // Following someone who walks on is headway too. A player still turning has not set off yet.
+        FVector Place = Goal;
+        Target->TryGetNumberField(TEXT("x"), Place.X);
+        Target->TryGetNumberField(TEXT("y"), Place.Y);
+        Target->TryGetNumberField(TEXT("z"), Place.Z);
+        const bool bWalksOn = FVector::Distance(Goal, Place) > Stride;
+        if (!Closest || bHold || bWalksOn || bCloser || (!bSetOff && Yaw.Remaining() > 20))
         {
             Closest = Distance;
+            Goal = Place;
             Astray = 0;
         }
         Astray += Refresh;
@@ -393,6 +406,8 @@ public:
         Missing = 0;
         if (bFace)
         {
+            if (Face != Name)
+                Closest.Reset();
             Face = Name;
             Track(Snapshot, View, 0, true);
         }
@@ -405,11 +420,13 @@ public:
         if (bMove)
         {
             if (Move != Ways[Way])
+            {
                 Mark.Reset();
+                Closest.Reset();
+            }
             Move = Ways[Way];
         }
         Left = Ticks;
-        Closest.Reset();
         Grace = Finish;
         LookIn = 0; // Check on the next step, so nobody walks into what he already stands at.
         return {};

@@ -27,6 +27,27 @@ class PlanContract(unittest.TestCase):
         self.assertEqual(denial("player", "progress", {"timeout_ms": 60000}), "invalid_arguments")
 
 
+class SteerContract(unittest.TestCase):
+    def test_only_a_player_steers_and_always_for_a_bounded_time(self):
+        wish = {"lease": "a", "ticks": 60, "turn": -90, "move": "forward"}
+        self.assertIsNone(denial("player", "steer", wish))
+        self.assertIsNone(denial("player", "steer", {"lease": "a", "ticks": 1}))
+        for role in ("spectator", "human", "inspector", "developer"):
+            self.assertEqual(denial(role, "steer", wish), "forbidden")
+        self.assertEqual(denial("player", "input", {"lease": "a", "keys": ["up"]}), "forbidden")
+        for bad in (
+            {"ticks": 0},
+            {"ticks": 601},
+            {"turn": 181},
+            {"turn": 1.5},
+            {"pitch": 81},
+            {"move": "up"},
+            {"face": "gate"},
+            {"keys": ["interact"]},
+        ):
+            self.assertEqual(denial("player", "steer", {**wish, **bad}), "invalid_arguments", bad)
+
+
 class Playback(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         from playrelay.director import Director
@@ -68,16 +89,16 @@ class Playback(unittest.IsolatedAsyncioTestCase):
             return {"events": self.rows[args["after"] :], "lost": self.lost}
         if self.lease != args["lease"]:
             raise RelayError("stale_lease")
-        if op == "cancel":
+        if op in ("cancel", "steer"):
             self.goal = ""
-            self.calls.append("cancel")
+            self.calls.append(op)
+            return {"tick": self.tick, "seq": len(self.rows), "kind": "started"}
+        self.calls.append(args["action"])
+        if args["action"] == "approach":
+            self.goal = args["target"]
+            self.start.set()
         else:
-            self.calls.append(args["action"])
-            if args["action"] == "approach":
-                self.goal = args["target"]
-                self.start.set()
-            else:
-                self.entities.pop(args["target"])
+            self.entities.pop(args["target"])
         return {"seq": len(self.rows), "tick": self.tick}
 
     def emit(self, kind, **data):
@@ -115,6 +136,30 @@ class Playback(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(info["completed"], 2)
         self.assertEqual(info["steps"][0]["finished"], info["steps"][1]["started"])
         self.assertNotIn("lease", info)
+
+    async def test_steering_takes_over_a_running_plan_without_a_cancel(self):
+        await self.begin()
+        await self.director.call("player", "steer", {"lease": "a", "ticks": 60, "turn": 30})
+        info = await self.result("cancelled")
+        self.assertEqual(info["reason"], "steered")
+        self.emit("arrived", target="gate")
+        await asyncio.sleep(0.02)
+        self.assertEqual(self.calls, ["approach", "steer"])
+
+    async def test_a_refused_steer_leaves_the_plan_running(self):
+        await self.begin()
+        with self.assertRaisesRegex(RelayError, "stale"):
+            await self.director.call("player", "steer", {"lease": "old", "ticks": 60, "turn": 30})
+        self.assertEqual((await self.director.call("player", "progress", {}))["state"], "running")
+
+    async def test_a_recalled_place_can_be_approached_but_not_used(self):
+        from playrelay import contracts
+
+        view = {"entities": [], "recalled": ["gate"]}
+        contracts.authorize({}, {"action": "approach", "target": "gate"}, view)
+        for step in ({"action": "interact", "target": "gate"}, {"action": "approach", "target": "bell"}):
+            with self.assertRaisesRegex(RelayError, "visible"):
+                contracts.authorize({}, step, view)
 
     async def test_handoff_permanently_discards_remainder(self):
         await self.begin()

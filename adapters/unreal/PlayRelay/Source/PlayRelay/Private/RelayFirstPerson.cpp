@@ -5,6 +5,7 @@
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
+#include "RelaySteer.h"
 #include "RelayTargets.h"
 
 namespace PlayRelay
@@ -22,8 +23,8 @@ bool FPawnWorld::EnableFirstPerson(FSession& Session)
     FMechanic Controls{TEXT("first_person"), 1,
         {{TEXT("walk"), TEXT("Move relative to facing for 30 controller steps"), true, TEXT("choice"),
           {TEXT("forward"), TEXT("back"), TEXT("left"), TEXT("right")}, TEXT("walked")},
-         {TEXT("look"), TEXT("Turn 45 degrees, pitch 15 degrees or level the view"), true, TEXT("choice"),
-          {TEXT("left"), TEXT("right"), TEXT("up"), TEXT("down"), TEXT("level")}},
+         {TEXT("look"), TEXT("Turn 45 degrees, pitch 15 degrees or level the view, also while walking"), true, TEXT("choice"),
+          {TEXT("left"), TEXT("right"), TEXT("up"), TEXT("down"), TEXT("level")}, TEXT("looked")},
          {TEXT("use"), TEXT("Use the focused visible control within reach"), false, TEXT("none")}},
         [this](IWorld& World, const FString& Name, const FString& Choice)
         {
@@ -62,30 +63,52 @@ void FPawnWorld::Face(const FVector& Point)
     // Compare with the requested rotation, not the view, which lags it by a frame.
     const FRotator Error = ((Point - Eye).Rotation() - PC->GetControlRotation()).GetNormalized();
     const double Slack = FMath::Clamp(PC->PlayerCameraManager->GetFOVAngle() / 8., 1., 12.);
-    const auto Nudge = [Slack](double Angle)
+    const auto Beyond = [Slack](double Angle) { return Angle - FMath::Clamp(Angle, -Slack, Slack); };
+    const FEase Ease;
+    TurnRate.X = Ease.Next(TurnRate.X, Beyond(Error.Yaw));
+    TurnRate.Y = Ease.Next(TurnRate.Y, Beyond(Error.Pitch));
+    if (!TurnRate.IsNearlyZero(1e-4))
+        Turn(TurnRate.X, TurnRate.Y, false);
+}
+
+void FPawnWorld::AdvanceLook()
+{
+    if (bLooked)
+        return;
+    const FEase Ease;
+    TurnRate.X = Ease.Next(TurnRate.X, ToTurn.X);
+    TurnRate.Y = Ease.Next(TurnRate.Y, ToTurn.Y);
+    ToTurn -= TurnRate;
+    Turn(TurnRate.X, TurnRate.Y, false);
+    if (ToTurn.IsNearlyZero(.05))
     {
-        return FMath::Clamp(Angle - FMath::Clamp(Angle, -Slack, Slack), -3., 3.);
-    };
-    const double Yaw = Nudge(Error.Yaw);
-    const double Pitch = Nudge(Error.Pitch);
-    if (Yaw != 0 || Pitch != 0)
-        Turn(Yaw, Pitch, false);
+        Turn(ToTurn.X, ToTurn.Y, false);
+        ToTurn = TurnRate = FVector2D::ZeroVector;
+        bLooked = true;
+    }
 }
 
 FEvent FPawnWorld::FirstPerson(const FString& Name, const FString& Choice)
 {
     if (!CanAct())
         return FEvent::Refuse(TEXT("input_blocked"));
-    if (!Goal.IsEmpty() || !Stance.IsEmpty() || !Walk.IsEmpty())
+    if (!Goal.IsEmpty() || !Stance.IsEmpty() || (!Walk.IsEmpty() && Name != TEXT("look")))
         return FEvent::Refuse(TEXT("goal_busy"));
     if (Name == TEXT("use"))
         return Use();
     if (Name == TEXT("look"))
     {
-        if (!Turn(Choice == TEXT("left") ? -45 : Choice == TEXT("right") ? 45 : 0,
-                  Choice == TEXT("up") ? 15 : Choice == TEXT("down") ? -15 : 0, Choice == TEXT("level")))
+        const auto* PC = Cast<APlayerController>(Pawn->GetController());
+        if (!IsValid(PC) || PC->IsLookInputIgnored() || !IsValid(PC->PlayerCameraManager))
             return FEvent::Refuse(TEXT("input_blocked"));
-        return {TEXT("looked"), Choice, {}, TEXT("pawn")};
+        ToTurn.X += Choice == TEXT("left") ? -45 : Choice == TEXT("right") ? 45 : 0;
+        if (Choice == TEXT("level"))
+            ToTurn.Y = -FRotator::NormalizeAxis(PC->GetControlRotation().Pitch);
+        else
+            ToTurn.Y += Choice == TEXT("up") ? 15 : Choice == TEXT("down") ? -15 : 0;
+        Look = Choice;
+        bLooked = false;
+        return {TEXT("started"), Choice, {}, TEXT("pawn")};
     }
     if (Name == TEXT("walk"))
     {

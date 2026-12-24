@@ -40,6 +40,12 @@ bool FPawnWorld::Tracked(const FPawnTarget& Target) const
     return Pawn.IsValid() && Target.Actor.IsValid() && Target.Tracked(*Pawn.Get(), *Target.Actor.Get());
 }
 
+bool FPawnWorld::Recalled(const FPawnTarget& Target) const
+{
+    // A player remembers a place he has seen and can walk back to it, as long as nothing hides it.
+    return bFirstPerson && Target.Tracked && Seen.Contains(Target.Id) && Tracked(Target);
+}
+
 bool FPawnWorld::Blocked() const { return InputBlocked && InputBlocked(); }
 
 static FObject Position(const FVector& Point)
@@ -78,7 +84,15 @@ FObject FPawnWorld::Observe() const
         Refresh();
         const auto InView = VisibleIds();
         if (bFirstPerson)
+        {
             DescribeView(Data, Self);
+            Seen.Append(InView);
+            TArray<TSharedPtr<FJsonValue>> Behind;
+            for (const FPawnTarget& Target : Targets)
+                if (!InView.Contains(Target.Id) && Recalled(Target))
+                    Behind.Add(MakeShared<FJsonValueString>(Target.Id));
+            Data->SetArrayField(TEXT("recalled"), MoveTemp(Behind));
+        }
         if (Offers)
         {
             TArray<TSharedPtr<FJsonValue>> Routes;
@@ -157,11 +171,16 @@ FEvent FPawnWorld::Act(const FString& Name, const FString& Id)
     Refresh();
     for (const FPawnTarget& Target : Targets)
     {
-        if (Target.Id != Id || !Visible(Target))
+        const bool bApproach = Name == TEXT("approach");
+        if (Target.Id != Id || !(Visible(Target) || (bApproach && Recalled(Target))))
             continue;
-        if (Name == TEXT("approach"))
+        if (bApproach)
         {
-            StopMotion();
+            // Walk on from the last leg instead of stopping dead between two.
+            StopMotion(!bFirstPerson);
+            Look.Reset();
+            bLooked = false;
+            ToTurn = FVector2D::ZeroVector;
             Goal = Id;
             GoalActor = Target.Actor;
             RefreshIn = 12;
@@ -214,6 +233,9 @@ FEvent FPawnWorld::Follow(const FString& OfferId, const FString& Completion)
 void FPawnWorld::Cancel()
 {
     StopMotion();
+    Look.Reset();
+    bLooked = false;
+    ToTurn = TurnRate = FVector2D::ZeroVector;
     if (Pawn.IsValid())
     {
         if (auto* Character = Cast<ACharacter>(Pawn.Get()))
@@ -230,12 +252,12 @@ void FPawnWorld::Cancel()
     LastAux = 0;
 }
 
-void FPawnWorld::StopMotion()
+void FPawnWorld::StopMotion(bool bBrake)
 {
     if (Pawn.IsValid() && (!Goal.IsEmpty() || Previous != 0))
     {
         Pawn->ConsumeMovementInputVector();
-        if (Brake)
+        if (bBrake && Brake)
             Brake(*Pawn.Get());
     }
     Walk.Reset();
@@ -268,8 +290,19 @@ void FPawnWorld::ContinueInput()
 
 FEvent FPawnWorld::Step(uint8 Buttons)
 {
+    if (!Look.IsEmpty() && CanAct())
+        AdvanceLook();
     if (Offer.IsEmpty())
-        return Move(Buttons);
+    {
+        FEvent Result = Move(Buttons);
+        if (Result.Kind.IsEmpty() && bLooked)
+        {
+            Result = {TEXT("looked"), Look, {}, TEXT("pawn")};
+            bLooked = false;
+            Look.Reset();
+        }
+        return Result;
+    }
     const FString Id = Offer;
     const FString Completion = Arrival;
     if (CanAct() && !CurrentOffers(VisibleIds()).ContainsByPredicate([&](const FPawnOffer& Item)
@@ -359,7 +392,7 @@ FEvent FPawnWorld::Move(uint8 Buttons)
     {
         if (Visible(*Target))
         {
-            StopMotion();
+            StopMotion(!bFirstPerson);
             return {TEXT("arrived"), Id, {}, TEXT("pawn")};
         }
         // Within reach but outside the frame. Stand still while the view catches up.

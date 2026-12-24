@@ -84,6 +84,9 @@ def authorize(spec, step, view):
         return
     field = "routes" if spec.get("target_kind") == "route" else "entities"
     item = offered(view, field).get(step["target"])
+    # Out of frame, but seen before and not hidden. The game vouches for these.
+    if item is None and step["action"] == "approach" and step["target"] in view.get("recalled", ()):
+        return
     if (
         item is None
         or item.get("available", True) is not True

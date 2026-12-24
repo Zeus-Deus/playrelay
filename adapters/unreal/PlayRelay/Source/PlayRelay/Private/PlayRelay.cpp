@@ -11,6 +11,7 @@
 #include "RelayLab.h"
 #include "RelayMechanics.h"
 #include "RelayProfile.h"
+#include "RelaySteer.h"
 #include "RelayVideo.h"
 
 namespace PlayRelay
@@ -93,6 +94,7 @@ public:
     uint8 Held = 0;
     uint8 Pending = 0;
     FHumanInput Human;
+    FSteer Steer;
     uint16 PendingAux = 0;
     double Expires = 0;
     bool bWaitForRelease = false;
@@ -104,6 +106,7 @@ public:
         Held = Pending = 0;
         PendingAux = 0;
         Human = {};
+        Steer.Stop();
     }
 
     void Handoff(EDriver Next)
@@ -140,12 +143,20 @@ public:
 
     void Step()
     {
-        const uint8 Input = Held | Pending;
+        uint8 Input = Held | Pending;
         ++Tick;
+        FEvent Steered;
+        if (Driver == EDriver::Agent && Steer.IsRunning())
+        {
+            FHumanInput Look;
+            Input |= Steer.Step(World, FEase(Rate), Look, Steered);
+            World.HumanInput(Look);
+        }
         if (Driver == EDriver::Remote && World.SupportsFirstPerson())
             World.HumanInput({Human.DX, Human.DY, static_cast<uint16>(Human.Aux | PendingAux)});
         Human.DX = Human.DY = PendingAux = 0;
         Events.Append(Tick, World.Step(Input));
+        Events.Append(Tick, Steered);
         if (Lab)
             Lab->OnStep(Input);
         Pending = 0;
@@ -241,7 +252,8 @@ public:
             for (const TCHAR* Cap : {TEXT("play"), TEXT("events"), TEXT("takeover")})
                 Caps.Add(MakeShared<FJsonValueString>(Cap));
             if (World.SupportsFirstPerson())
-                Caps.Add(MakeShared<FJsonValueString>(TEXT("first_person")));
+                for (const TCHAR* Cap : {TEXT("first_person"), TEXT("steer")})
+                    Caps.Add(MakeShared<FJsonValueString>(Cap));
             if (Video && Video->IsBound())
                 Caps.Add(MakeShared<FJsonValueString>(TEXT("frame")));
             if (Audio && Audio->IsBound())
@@ -258,6 +270,7 @@ public:
         {
             auto Snapshot = Stamp(World.Observe());
             Snapshot->RemoveField(TEXT("lease"));
+            Snapshot->SetBoolField(TEXT("steering"), Steer.IsRunning());
             if ((bPlayer || Role == TEXT("developer")) && Driver == EDriver::Agent)
                 Snapshot->SetStringField(TEXT("lease"), Lease);
             return Success(Snapshot);
@@ -327,6 +340,30 @@ public:
                 return Success(Stamp());
             }
         }
+        if (bPlayer && Op == TEXT("steer"))
+        {
+            if (Driver != EDriver::Agent || Lease != Credential)
+                return Error(TEXT("stale_lease"));
+            // The journal holds buttons, not view motion. Refuse rather than record a tape that cannot replay.
+            if (!World.SupportsFirstPerson() || (Lab && Lab->IsRecording()))
+                return Error(TEXT("unsupported"));
+            const auto Snapshot = World.Observe();
+            const TSharedPtr<FJsonObject>* UI;
+            if (Snapshot->TryGetObjectField(TEXT("ui"), UI) && (*UI)->HasTypedField<EJson::Boolean>(TEXT("menu")) &&
+                (*UI)->GetBoolField(TEXT("menu")))
+                return Error(TEXT("input_blocked"));
+            if (const FString Reason = Steer.Request(Args, *Snapshot); !Reason.IsEmpty())
+                return Error(Reason, Stamp());
+            FString Goal;
+            if (Snapshot->TryGetStringField(TEXT("goal"), Goal) && !Goal.IsEmpty())
+            {
+                World.Cancel();
+                Events.Append(Tick, {TEXT("cancelled"), Goal, {}, {}});
+            }
+            auto Receipt = Stamp();
+            Receipt->SetStringField(TEXT("kind"), TEXT("started"));
+            return Success(Receipt);
+        }
         if (bPlayer && (Op == TEXT("act") || Op == TEXT("cancel")))
         {
             if (Driver != EDriver::Agent || Lease != Credential)
@@ -335,6 +372,7 @@ public:
             FString Action, Target;
             if (Op == TEXT("cancel"))
             {
+                Steer.Stop();
                 World.Cancel();
                 Event.Kind = TEXT("cancelled");
             }
@@ -344,6 +382,9 @@ public:
                     return Error(TEXT("invalid_arguments"));
                 Args.TryGetStringField(TEXT("target"), Target);
                 Event = Mechanics.Invoke(World, Action, Target);
+                // A journey takes the controls. A jump, a shot or a door does not interrupt walking.
+                if (Event.Kind == TEXT("started"))
+                    Steer.Stop();
             }
             Events.Append(Tick, Event);
             if (Lab)

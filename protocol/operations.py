@@ -70,6 +70,26 @@ _OPERATIONS = {
         "Issue one action. For uninterrupted chains use plan; cancel before replacing an active plan.",
         _object("lease action", lease=_NAME, action=_NAME, target=_NAME),
     ),
+    "steer": (
+        _PLAYER,
+        False,
+        "Look and move freely, like a hand on mouse and keyboard. Call again at any time: only the fields you pass "
+        "change, without stopping. face keeps an entity in view, or turn is degrees from now (right is positive) and "
+        "pitch is an angle (up is positive). Ends after ticks (60 is about a second) with a steered event, so renew it "
+        "while you think. Replaces a running plan; use pursue or plan to go to a target. Needs the steer capability.",
+        _object(
+            "lease ticks",
+            lease=_NAME,
+            face=_NAME,
+            turn=_integer(-180, 180),
+            pitch=_integer(-80, 80),
+            move={
+                "type": "string",
+                "enum": ["none", "forward", "back", "left", "right", "forward_left", "forward_right"],
+            },
+            ticks=_integer(1, 600),
+        ),
+    ),
     "discover": (
         _PLAYER,
         True,
@@ -314,6 +334,8 @@ def explain(op: str, args: object) -> str:
         return found
     if op == "explore" and ("route_action" in args) != ("route_limit" in args):
         return "use route_action and route_limit together"
+    if op == "steer" and "face" in args and ("turn" in args or "pitch" in args):
+        return "use face, or turn and pitch"
     if op == "plan":
         if ("append" in args) != ("offset" in args):
             return "use append and offset together"

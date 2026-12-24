@@ -10,7 +10,7 @@ class Operations(unittest.TestCase):
         reads = {"describe", "observe", "events", "wait"}
         self.assertEqual(
             set(tools_for("player")),
-            reads | {"act", "cancel", "plan", "progress", "explore", "discover", "pursue"},
+            reads | {"act", "cancel", "plan", "progress", "explore", "discover", "pursue", "steer"},
         )
         self.assertEqual(set(tools_for("spectator")), reads | {"frame", "audio", "presence"})
         self.assertEqual(tools_for("unknown"), {})

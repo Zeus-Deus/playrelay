@@ -469,7 +469,7 @@ class Director:
             if args.get("detail") == "spatial":
                 result["spatial"] = self._survey.sample(view, legal, visible, routes)
             return result
-        if op not in ("act", "cancel", "explore", "plan", "pursue"):
+        if op not in ("act", "cancel", "explore", "plan", "pursue", "steer"):
             result = await self.request(role, op, args)
             if op == "observe" and role == "player":
                 self._remember(result)
@@ -492,6 +492,12 @@ class Director:
                     raise
                 if current and current.lease == args["lease"]:
                     current.finish("cancelled", "cancelled")
+                return reply
+            if op == "steer":
+                # Taking the controls back is a decision, not a conflict. The game keeps its momentum.
+                reply = await self._player("steer", **args)
+                if current and not current.ended.is_set():
+                    current.finish("cancelled", "steered")
                 return reply
             if "append" in args:
                 if not current:

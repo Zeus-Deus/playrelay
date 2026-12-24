@@ -142,7 +142,7 @@ func _dispatch(role: String, op: String, args: Dictionary) -> Dictionary:
 	match op:
 		"describe":
 			var info: Dictionary = _game.describe()
-			info.adapter_release = "0.5.2"
+			info.adapter_release = "0.6.0"
 			var v := Engine.get_version_info()
 			var patch := ".%d" % v.patch if v.patch else ""
 			info.engine = "Godot %d.%d%s.%s.%s.%s" % [v.major, v.minor, patch, v.status, v.build, v.hash.left(9)]

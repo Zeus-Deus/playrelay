@@ -16,7 +16,7 @@ Check `describe.capabilities` for `first_person`, then read the live action list
 | Action | Target | Result |
 | --- | --- | --- |
 | `walk` | `forward`, `back`, `left`, `right` | 30 controller steps of ground-plane input; `walked` after forward progress along the requested direction, otherwise `no_progress`. No guaranteed distance. |
-| `look` | `left`, `right`, `up`, `down`, `level` | Yaw by 45°, pitch by 15°, or level pitch, subject to camera limits. Read back the view after the engine updates it. |
+| `look` | `left`, `right`, `up`, `down`, `level` | Turn 45°, pitch 15° or level the view smoothly, also while walking. Wait for `looked`; a second `look` adds to the first. For other angles use [`steer`](continuous-play.md#look-and-move-freely). |
 | `crouch` | `lower`, `stand` | Only for a crouch-capable `ACharacter`. `stance_changed` confirms actual stance. A blocked change times out after 30 controller steps. |
 | `use` | none | Use the in-range, visible interaction closest to the view axis. Calls the same game handler as `interact`. |
 

@@ -11,6 +11,18 @@ Give the player a short route and let the game steer. The agent can inspect a ch
 
 Keep the planned horizon short around choices. A human turn clears the old queue, not just the current steering goal. Don't append speculative purchases, dialogue choices or other irreversible actions.
 
+## Look and move freely
+
+`relay_steer(lease=lease, ticks=120, move="forward", turn=60)` walks and turns at the same time. Call it again whenever you change your mind: only the fields you pass change, and the player does not stop in between.
+
+- `face` keeps a visible entity in view. Otherwise `turn` is degrees from the current view (right is positive) and `pitch` is an absolute angle (up is positive).
+- `move` is held until you change it. `none` stands still.
+- `ticks` is how long the wish lasts without another call, at most 600. The game counts it, so a silent client always lets go. The end is a `steered` event with `done` or `time`.
+- The game eases each turn, up to 180° per second. It measures how the game answers a small mouse nudge first, so inverted or scaled mouse settings need no configuration. `view_blocked` means the view did not answer. `view_limited` means the game stopped the turn short.
+- Steering replaces a running plan. Starting a journey such as `approach` replaces steering. A takeover ends both.
+
+Use `pursue` or `plan` when you know where to go. Steer to look around, follow something or move where no target exists. It needs the `steer` capability, which the Unreal adapter offers for first-person games. It is refused while a lab recording runs, because recordings do not store view motion.
+
 ## What changed since the last survey?
 
 Call `relay_discover(detail="spatial")` twice while moving. The normal response is unchanged; this option adds `spatial`. Each row in `spatial.targets` is keyed by **both** `target_kind` (`entity` or `route`) and `id`. Match it to `visible` or `routes` for the game's label, links and other details.
@@ -32,7 +44,7 @@ In Sunpost's `--pilotage` mode the gate starts out of sight. Try `relay_explore(
 - The game must declare a route action with a completion event and expose player position. A route needs a matching targeted journal event, a fresh observation on the same lease, an empty goal and measurable displacement. No displacement or repeating the same directed leg without a new visit fails with `no_progress`. A stale result or changed action contract stops the run. There is no automatic retry.
 - `steps` records the observation tick (`observed`) and `decision` (`route`, `visit`, `interact`) in this mode. Only confirmed entity visits count toward `limit`; routes have their own budget. `route_limit` means another traversal was needed but the budget ran out. `done` describes the end of the search, not completion of a quest. Check `visited` and game state even when the plan ended normally.
 
-This is a bounded visit policy, not a quest solver or path planner. Empty candidates means `exhausted`, **not** proof that every area is reachable. Last-seen IDs are a rolling memory of up to 256 observed entities per lease, not extra authority. A missing target must become visible again before the player can use it. The game supplies navigation, sight rules, usable interactions and any traversal links. An inaccessible target can stop a run. Re-observe and change route rather than spinning on a blocked action.
+This is a bounded visit policy, not a quest solver or path planner. Empty candidates means `exhausted`, **not** proof that every area is reachable. Last-seen IDs are a rolling memory of up to 256 observed entities per lease, not extra authority. A missing target must become visible again before the player can use it. The one exception is `recalled` in an observation: first-person Unreal games list places the player has already seen that are out of frame but not hidden. `approach` accepts those, `interact` does not. The game supplies navigation, sight rules, usable interactions and any traversal links. An inaccessible target can stop a run. Re-observe and change route rather than spinning on a blocked action.
 
 ## Protocol and limits
 

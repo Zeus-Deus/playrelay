@@ -88,10 +88,12 @@ def steady(game):
     # A person takes over in the middle of a turn.
     hand.steer(ticks=300, turn=-170, move="forward")
     time.sleep(0.4)
+    remembered = hand.client.call("observe")["recalled"]
     human = game.client("human")
     seat = human.call("takeover")["lease"]
     time.sleep(0.2)
     before = hand.me()
+    require(remembered, "nothing was remembered before the takeover")
     time.sleep(0.3)
     require(hand.me() == before, "the agent still moves after a takeover")
     require(not hand.client.call("observe").get("recalled"), "the next driver inherits a memory")
@@ -102,6 +104,29 @@ def steady(game):
         require(error.code == "stale_lease", error.code)
     human.call("release", lease=seat)
     return report
+
+
+def recall(game):
+    """Walk up to something, turn away, look back at it from memory and return to it."""
+    hand = Hand(game)
+    hand.turn(180)  # Notice what is behind before walking on.
+    hand.turn(180)
+    end = hand.ending(hand.steer(ticks=600, face="gem", move="forward"))
+    view = hand.client.call("observe")
+    near = {e["id"]: e["in_range"] for e in view["entities"]}
+    require(end["reason"] == "reached" and near.get("gem"), (end, view["self"], near))
+    hand.ending(hand.steer(ticks=200, turn=150, pitch=0))
+    view = hand.client.call("observe")
+    memory = {e["id"] for e in view["recalled"]}
+    require("gem" in memory and "gem" not in {e["id"] for e in view["entities"]}, view)
+    end = hand.ending(hand.steer(ticks=300, face="gem"))
+    seen = {e["id"]: e for e in hand.client.call("observe")["entities"]}
+    require(end["reason"] == "done" and abs(seen["gem"]["bearing"]) < 4, (end, seen))
+    hand.ending(hand.steer(ticks=200, turn=170, pitch=0))
+    plan = hand.client.call("pursue", lease=hand.lease, target="behind", use="interact", limit=3)
+    done = hand.client.call("progress", id=plan["id"], timeout_ms=20000)
+    require(done["reason"] == "target_used", done)
+    return {"stopped_in_front": True, "looked_back": True, "returned_to": "behind"}
 
 
 def slow(game):
@@ -136,6 +161,7 @@ def scene(game):
 
 CASES = {
     "steady": (steady, []),
+    "recall": (recall, ["-LatchLow"]),
     "slow": (slow, []),
     "stiff": (stiff, ["-LatchLow", "-LatchStiff"]),
     "scene": (scene, ["-LatchScene"]),

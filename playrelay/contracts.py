@@ -79,13 +79,19 @@ def offered(view, field):
     return targets
 
 
+def recalled(view):
+    """Places the game says this player has seen and may walk back to."""
+    items = view.get("recalled")
+    return {i.get("id") for i in items if isinstance(i, dict)} if isinstance(items, list) else set()
+
+
 def authorize(spec, step, view):
     if "target" not in step or spec.get("target_kind") == "choice":
         return
     field = "routes" if spec.get("target_kind") == "route" else "entities"
     item = offered(view, field).get(step["target"])
     # Out of frame, but seen before and not hidden. The game vouches for these.
-    if item is None and step["action"] == "approach" and step["target"] in view.get("recalled", ()):
+    if item is None and step["action"] == "approach" and step["target"] in recalled(view):
         return
     if (
         item is None

@@ -89,13 +89,20 @@ FObject FPawnWorld::Observe() const
         {
             DescribeView(Data, Self);
             for (const FPawnTarget& Target : Targets)
-                if (InView.Contains(Target.Id) && (Seen.Contains(Target.Id) || Seen.Num() < 256))
+                if (Target.Tracked && InView.Contains(Target.Id) && (Seen.Contains(Target.Id) || Seen.Num() < 256))
                     Seen.Add(Target.Id, {Target.Actor, Target.Actor->GetActorLocation()});
             // From memory only. Checking now would tell the player what happens out of view.
             TArray<TSharedPtr<FJsonValue>> Behind;
             for (const auto& Sighting : Seen)
-                if (!InView.Contains(Sighting.Key))
-                    Behind.Add(MakeShared<FJsonValueString>(Sighting.Key));
+            {
+                if (InView.Contains(Sighting.Key))
+                    continue;
+                auto Memory = Position(Sighting.Value.Place);
+                Memory->SetStringField(TEXT("id"), Sighting.Key);
+                Memory->SetNumberField(TEXT("distance"), FVector::Distance(Origin, Sighting.Value.Place));
+                DescribeDirection(Memory, Sighting.Value.Place);
+                Behind.Add(MakeShared<FJsonValueObject>(Memory));
+            }
             Data->SetArrayField(TEXT("recalled"), MoveTemp(Behind));
         }
         if (Offers)

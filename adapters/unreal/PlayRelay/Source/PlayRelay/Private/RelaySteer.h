@@ -50,9 +50,8 @@ class FSteerAxis
     double Learned = 0; // Degrees per count, sign included. Zero until the game has answered.
     double Heading = 0, Last = 0, Speed = 0, Fraction = 0, Target = 0;
     double Anchor = 0, Planned = 0; // The last resting view, and how far the plan has turned since.
-    uint64 Frame = 0;
     int32 Sent = 0, Quiet = 0, Waited = 0, Fixes = 0, Way = 1;
-    bool bActive = false, bFailed = false;
+    bool bActive = false, bFailed = false, bReversed = false;
 
     static constexpr int32 Nudge = 8, Rest = 4, Patience = 30, MaxFixes = 3;
 
@@ -61,12 +60,12 @@ class FSteerAxis
         return FMath::Abs(FRotator::NormalizeAxis(Target - Heading)) < .05 && FMath::Abs(Speed) < .05;
     }
 
-    void Measure(double View)
+    void Measure(double View, int32 Direction)
     {
         Learned = 0;
         Last = View;
         Sent = Quiet = Waited = 0;
-        Way = 1;
+        Way = Direction;
     }
 
     void SetAnchor(double View)
@@ -93,7 +92,7 @@ public:
         {
             SetAnchor(View);
             if (Learned == 0)
-                Measure(View);
+                Measure(View, NewTarget < View ? -1 : 1);
         }
         if (!bActive || bNewWish)
             Fixes = 0;
@@ -101,18 +100,17 @@ public:
         Target = NewTarget;
     }
 
-    EResult Step(double View, bool bValid, const FEase& Ease, int32& Count)
+    EResult Step(double View, bool bValid, bool bNewFrame, const FEase& Ease, int32& Count)
     {
         Count = 0;
         const bool bLook = NeedsView();
         if (bLook)
         {
+            // Several controller steps can share one engine frame, and the view changes once per frame.
+            if (!bNewFrame)
+                return EResult::Turning;
             if (!bValid)
                 return Fail(EResult::Blocked);
-            // Several controller steps can share one engine frame, and the view changes once per frame.
-            if (Frame == GFrameCounter)
-                return EResult::Turning;
-            Frame = GFrameCounter;
             Quiet = FMath::Abs(FRotator::NormalizeAxis(View - Last)) < .01 ? Quiet + 1 : 0;
             Last = View;
         }
@@ -133,14 +131,16 @@ public:
             {
                 if (++Waited < Patience)
                     return EResult::Turning;
-                if (Way < 0)
+                if (bReversed)
                     return Fail(EResult::Blocked);
                 // The view may rest against a limit. Try the other way once.
-                Way = -1;
+                bReversed = true;
+                Way = -Way;
                 Sent = Waited = 0;
                 return EResult::Turning;
             }
             Learned = Moved / (Way * Sent);
+            bReversed = false;
             SetAnchor(View);
         }
         else if (bLook)
@@ -159,10 +159,13 @@ public:
             }
             if (Fixes++ == MaxFixes)
                 return Fail(EResult::Limited);
+            if (Ratio < .25 && Fixes > 1)
+                return Fail(EResult::Limited);
+            const int32 Away = Planned / Learned > 0 ? -1 : 1; // Off the limit, if there is one.
             SetAnchor(View);
             if (Ratio < .25 || Ratio > 4)
             {
-                Measure(View);
+                Measure(View, Away);
                 return EResult::Turning;
             }
             Learned *= Ratio;
@@ -181,6 +184,7 @@ private:
     {
         // A limit or a scripted camera looks like a wrong scale. Do not carry it into the next turn.
         Learned = 0;
+        bReversed = false;
         bFailed = true;
         Stop();
         return Result;
@@ -197,13 +201,19 @@ class FSteer
     int32 Left = 0;
     int32 LookIn = 0;
     int32 Missing = 0;
+    int32 Grace = 0;
+    uint64 Frame = 0;
 
-    static constexpr int32 Refresh = 6, Patience = 5;
+    static constexpr int32 Refresh = 6, Patience = 5, Finish = 120;
 
+    // In view, or remembered from this seat.
     static const FJsonObject* Find(const FJsonObject& Snapshot, const FString& Id)
     {
-        const TArray<TSharedPtr<FJsonValue>>* Items;
-        if (Snapshot.TryGetArrayField(TEXT("entities"), Items))
+        for (const TCHAR* Field : {TEXT("entities"), TEXT("recalled")})
+        {
+            const TArray<TSharedPtr<FJsonValue>>* Items;
+            if (!Snapshot.TryGetArrayField(Field, Items))
+                continue;
             for (const auto& Item : *Items)
             {
                 const TSharedPtr<FJsonObject>* Entity;
@@ -211,7 +221,15 @@ class FSteer
                 if (Item && Item->TryGetObject(Entity) && (*Entity)->TryGetStringField(TEXT("id"), Name) && Name == Id)
                     return Entity->Get();
             }
+        }
         return nullptr;
+    }
+
+    bool Reached(const FJsonObject& Snapshot) const
+    {
+        const FJsonObject* Entity = Move & Up && !Face.IsEmpty() ? Find(Snapshot, Face) : nullptr;
+        bool bNear = false;
+        return Entity && Entity->TryGetBoolField(TEXT("in_range"), bNear) && bNear;
     }
 
     // False when the target is not in view or the game reports no direction to it.
@@ -229,14 +247,15 @@ class FSteer
         return true;
     }
 
-    void Turn(const FView& View, const FEase& Ease, FHumanInput& Input)
+    void Turn(const FView& View, bool bNewFrame, const FEase& Ease, FHumanInput& Input)
     {
         for (FSteerAxis* Axis : {&Yaw, &Pitch})
         {
             if (!Axis->IsActive())
                 continue;
             const bool bYaw = Axis == &Yaw;
-            const auto Result = Axis->Step(bYaw ? View.Yaw : View.Pitch, View.bValid, Ease, bYaw ? Input.DX : Input.DY);
+            const auto Result = Axis->Step(bYaw ? View.Yaw : View.Pitch, View.bValid, bNewFrame, Ease,
+                                           bYaw ? Input.DX : Input.DY);
             if (Trouble.IsEmpty() && Result == FSteerAxis::EResult::Blocked)
                 Trouble = TEXT("blocked");
             else if (Trouble.IsEmpty() && Result == FSteerAxis::EResult::Limited)
@@ -246,6 +265,7 @@ class FSteer
 
 public:
     bool IsRunning() const { return Left > 0; }
+    const FString& Problem() const { return Trouble; }
 
     static bool InMenu(const FJsonObject& Snapshot)
     {
@@ -317,6 +337,7 @@ public:
         if (bMove)
             Move = Ways[Way];
         Left = Ticks;
+        Grace = Finish;
         LookIn = Refresh;
         return {};
     }
@@ -331,16 +352,25 @@ public:
             return 0;
         }
         // Observation runs the game's own sight tests, so ask only when the answer is needed.
-        const bool bCheck = --LookIn <= 0;
+        const bool bNewFrame = Frame != GFrameCounter;
+        const bool bCheck = --LookIn <= 0 && bNewFrame;
         FView View;
-        if (bCheck || Yaw.NeedsView() || Pitch.NeedsView())
+        if (bNewFrame && (bCheck || Yaw.NeedsView() || Pitch.NeedsView()))
         {
+            Frame = GFrameCounter;
             const auto Snapshot = World.Observe();
             View = FView(*Snapshot);
             if (InMenu(*Snapshot))
             {
                 Trouble.Reset();
                 Ended = End(TEXT("interrupted"));
+                return 0;
+            }
+            if (Reached(*Snapshot))
+            {
+                // Walking up to something ends in front of it, not past it.
+                Trouble.Reset();
+                Ended = End(TEXT("reached"));
                 return 0;
             }
             if (bCheck)
@@ -357,11 +387,19 @@ public:
                 }
             }
         }
-        Turn(View, Ease, Input);
+        Turn(View, bNewFrame, Ease, Input);
         const uint8 Buttons = Move;
         const bool bTurning = Yaw.IsActive() || Pitch.IsActive();
         const bool bSettled = !Move && !bTurning && !Missing;
         --Left;
+        if (Left <= 0 && bTurning && Grace-- > 0)
+        {
+            // The body stops on time. The head may finish its turn, but no longer follows a target.
+            Face.Reset();
+            Missing = 0;
+            Move = 0;
+            Left = 1;
+        }
         if (Left <= 0 || bSettled)
         {
             Left = 1; // End() reports a wish that is still running.

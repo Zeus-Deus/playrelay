@@ -15,9 +15,10 @@ Keep the planned horizon short around choices. A human turn clears the old queue
 
 `relay_steer(lease=lease, ticks=120, move="forward", turn=60)` walks and turns at the same time. Call it again whenever you change your mind: only the fields you pass change, and the player does not stop in between.
 
-- `face` keeps a visible entity in view. Otherwise `turn` is degrees from the current view (right is positive) and `pitch` is an absolute angle (up is positive).
+- `face` turns to an entity and keeps it in view. It also accepts one from `recalled`. With `move="forward"` the player stops in front of it, with reason `reached`. Otherwise `turn` is degrees from the current view (right is positive) and `pitch` is an absolute angle (up is positive).
 - `move` is held until you change it. `none` stands still.
-- `ticks` is how long the wish lasts without another call, at most 600. The game counts it, so a silent client always lets go. The end is one `steered` event. Its `reason` is `done`, `time`, `interrupted` by a menu, `replaced` by another action, or one of the problems below.
+- `ticks` is how long you keep moving without another call, at most 600. The game counts it, so a silent client always lets go. A turn you started may finish.
+- The reply holds the current `view`, so one call per decision is enough. Ask for more ticks than your next decision takes and the player never stands still. `problem` reports what stopped the previous wish. The end is one `steered` event. Its `reason` is `done`, `time`, `interrupted` by a menu, `replaced` by another action, or one of the problems below.
 - The game eases each turn, up to 180° per second. It measures how the game answers a small mouse nudge first, so inverted or scaled mouse settings need no configuration. `blocked` means the view did not answer. `limited` means the game stopped the turn short. `lost` means the faced target left view; the player keeps moving until the time is up.
 - Steering replaces a running plan. Starting a journey such as `approach` replaces steering. A takeover ends both.
 

@@ -139,7 +139,8 @@ class Playback(unittest.IsolatedAsyncioTestCase):
 
     async def test_steering_takes_over_a_running_plan_without_a_cancel(self):
         await self.begin()
-        await self.director.call("player", "steer", {"lease": "a", "ticks": 60, "turn": 30})
+        reply = await self.director.call("player", "steer", {"lease": "a", "ticks": 60, "turn": 30})
+        self.assertEqual(reply["view"]["tick"], self.tick)
         info = await self.result("cancelled")
         self.assertEqual(info["reason"], "steered")
         self.emit("arrived", target="gate")
@@ -155,7 +156,7 @@ class Playback(unittest.IsolatedAsyncioTestCase):
     async def test_a_recalled_place_can_be_approached_but_not_used(self):
         from playrelay import contracts
 
-        view = {"entities": [], "recalled": ["gate"]}
+        view = {"entities": [], "recalled": [{"id": "gate"}]}
         contracts.authorize({}, {"action": "approach", "target": "gate"}, view)
         for step in ({"action": "interact", "target": "gate"}, {"action": "approach", "target": "bell"}):
             with self.assertRaisesRegex(RelayError, "visible"):

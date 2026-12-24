@@ -200,12 +200,12 @@ public:
                 Step();
             return Success(Stamp());
         }
-        if (Op == TEXT("record"))
-            Events.Append(Tick, Steer.End(TEXT("interrupted"))); // A tape holds buttons, not view motion.
         auto Data = MakeShared<FJsonObject>();
         const FString Reason = Lab->Execute(Op, Args, Request, Data);
         if (!Reason.IsEmpty())
             return Error(Reason);
+        if (Op == TEXT("record"))
+            Events.Append(Tick, Steer.End(TEXT("interrupted"))); // A tape holds buttons, not view motion.
         if (Op == TEXT("branch") || Op == TEXT("replay"))
             return nullptr;
         if (Op == TEXT("restore"))
@@ -353,6 +353,7 @@ public:
             const auto Snapshot = World.Observe();
             if (World.IsInputBlocked() || FSteer::InMenu(*Snapshot))
                 return Error(TEXT("input_blocked"));
+            const FString Problem = Steer.Problem();
             if (const FString Reason = Steer.Request(Args, *Snapshot); !Reason.IsEmpty())
                 return Error(Reason, Stamp());
             FString Goal;
@@ -363,6 +364,8 @@ public:
             }
             auto Receipt = Stamp();
             Receipt->SetStringField(TEXT("kind"), TEXT("started"));
+            if (!Problem.IsEmpty()) // What the last wish ran into, before this one replaced it.
+                Receipt->SetStringField(TEXT("problem"), Problem);
             return Success(Receipt);
         }
         if (bPlayer && (Op == TEXT("act") || Op == TEXT("cancel")))

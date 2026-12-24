@@ -73,10 +73,12 @@ _OPERATIONS = {
     "steer": (
         _PLAYER,
         False,
-        "Look and move freely, like a hand on mouse and keyboard. Call again at any time: only the fields you pass "
-        "change, without stopping. face keeps an entity in view, or turn is degrees from now (right is positive) and "
-        "pitch is an angle (up is positive). Ends after ticks (60 is about a second) with a steered event, so renew it "
-        "while you think. Replaces a running plan; use pursue or plan to go to a target. Needs the steer capability.",
+        "Look and move freely, like a hand on mouse and keyboard. Returns what you see now, so you can steer again "
+        "at once: only the fields you pass change and the player keeps going. face turns to an entity in view or in "
+        "recalled and keeps it centred; with move=forward you stop in front of it. Otherwise turn is degrees from now "
+        "(right is positive) and pitch is an angle (up is positive). Moving ends after ticks (60 is about a second) "
+        "with a steered event, so ask for more than you need to think, and decide the next move while this one runs. "
+        "Replaces a running plan; use pursue or plan to go somewhere and use it. Needs the steer capability.",
         _object(
             "lease ticks",
             lease=_NAME,

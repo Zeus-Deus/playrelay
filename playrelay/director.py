@@ -3,6 +3,7 @@
 import asyncio
 import math
 import secrets
+from contextlib import suppress
 from dataclasses import dataclass, field
 
 from playrelay import contracts
@@ -234,7 +235,7 @@ class _Plan:
                 self.finish("done", "target_reached")
                 return
             action, target, reason = options["use"], goal, "use"
-        elif goal in visible:
+        elif goal in visible or (goal not in entities and goal in contracts.recalled(view)):
             action, target, reason = "approach", goal, "destination"
         else:
             routes = contracts.offered(view, "routes") if "route_action" in options else {}
@@ -498,6 +499,9 @@ class Director:
                 reply = await self._player("steer", **args)
                 if current and not current.ended.is_set():
                     current.finish("cancelled", "steered")
+                # One call per decision. A second call just to look is time spent standing still.
+                with suppress(RelayError):
+                    reply = {**reply, "view": await self._view(args["lease"])}
                 return reply
             if "append" in args:
                 if not current:

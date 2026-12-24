@@ -10,7 +10,7 @@ from playrelay.managed import LIFECYCLE, ManagedPlayer
 from protocol.operations import valid_name
 
 LIMIT = 8
-UNUSED_S = 600  # At the limit, a seat without a game that nobody touched this long may be reclaimed.
+UNUSED_S = 3600  # At the limit, a seat without a game that nobody touched this long may be reclaimed.
 
 
 class _Seat:
@@ -43,6 +43,8 @@ class Seats:
             return result
         found.used = time.monotonic()
         result = self._stop(name, found, args) if op == "stop" else found.player.call(op, **args)
+        if op == "status" and seat is None:
+            result["next"] = "If this seat is yours, pass it. Otherwise call relay_start for your own."
         return {"seat": name, **result} if op in LIFECYCLE else result
 
     def _find(self, op, seat, controls):
@@ -150,7 +152,7 @@ class Seats:
             game = seat.player.call("describe").get("game")
             row["game"] = game if isinstance(game, str) else "unnamed"
         except RelayError as exc:
-            if exc.code not in ("no_game", "not_running", "disconnected", "unavailable"):
+            if exc.code not in ("no_game", "not_running", "disconnected"):
                 row["game"] = "not responding"
         return row
 

@@ -353,6 +353,7 @@ class Director:
         self._survey = _Survey()
         self._generation = None
         self._closed = False
+        self._wish = 0  # Counts accepted steers, so one call never reports the end of another.
 
     def interrupt(self, reason="handoff"):
         if self._active:
@@ -483,18 +484,22 @@ class Director:
         if op == "steer":
             # One call per decision. A second call just to look is time spent standing still.
             reply = await self._order(role, op, args)
+            wish = self._wish
             with suppress(RelayError):
-                if ended := await self._watch(reply["seq"], args.get("see_ms", 0)):
+                if ended := await self._watch(wish, reply["seq"], args.get("see_ms", 0)):
                     reply = {**reply, "ended": ended}
+            with suppress(RelayError):
                 reply = {**reply, "view": await self._view(args["lease"])}
             return reply
         return await self._order(role, op, args)
 
-    async def _watch(self, cursor, budget_ms):
+    async def _watch(self, wish, cursor, budget_ms):
         """Why the wish ended, if it does within the budget. Holds no lock, so anyone can interrupt it."""
         deadline = asyncio.get_running_loop().time() + budget_ms / 1000
         while (left := deadline - asyncio.get_running_loop().time()) > 0:
-            batch = await self._player("wait", after=cursor, timeout_ms=max(1, int(left * 1000)))
+            batch = await self._player("wait", after=cursor, timeout_ms=max(1, min(250, int(left * 1000))))
+            if self._wish != wish:
+                return "replaced"
             for event in batch["events"]:
                 cursor = event["seq"]
                 if event["kind"] in ("steered", "cancelled", "handoff"):
@@ -523,6 +528,7 @@ class Director:
                 # Taking the controls back is a decision, not a conflict. The game keeps its momentum.
                 wish = {key: value for key, value in args.items() if key != "see_ms"}
                 reply = await self._player("steer", **wish)
+                self._wish += 1
                 if current and not current.ended.is_set():
                     current.finish("cancelled", "steered")
                 return reply

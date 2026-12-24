@@ -72,7 +72,7 @@ class Client:
         payload = encode({"v": VERSION, "token": self._token, "op": op, "args": args}, REQUEST_LIMIT)
         try:
             with socket.create_connection(("127.0.0.1", self._port), timeout=2) as sock:
-                sock.settimeout(8 + args.get("timeout_ms", 3000) / 1000)
+                sock.settimeout(8 + (args.get("timeout_ms", 3000) + args.get("see_ms", 0)) / 1000)
                 sock.sendall(payload)
                 with sock.makefile("rb") as stream:
                     response = stream.readline(RESPONSE_LIMIT + 1)

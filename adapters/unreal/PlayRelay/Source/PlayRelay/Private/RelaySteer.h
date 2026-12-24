@@ -10,8 +10,9 @@ struct FEase
 {
     double Speed;
     double Gain;
+    int32 Rate;
 
-    explicit FEase(int32 Rate = 60) : Speed(180. / Rate), Gain(600. / (double(Rate) * Rate)) {}
+    explicit FEase(int32 Rate = 60) : Speed(180. / Rate), Gain(600. / (double(Rate) * Rate)), Rate(Rate) {}
 
     double Next(double Current, double Error) const
     {
@@ -205,9 +206,11 @@ class FSteer
     uint64 Frame = 0;
     TOptional<FVector> Mark; // Where the player last made headway.
     int32 Pushing = 0;
+    double Stride = 0; // The longest way covered between two checks. Games differ in scale.
+    FVector Before = FVector::ZeroVector;
+    bool bHold = false; // At a remembered place: look around on the spot instead of circling it.
     bool bSeen = false; // The faced target was in view after the last turn ended.
 
-    static constexpr int32 Stuck = 10; // Checks without headway: a second at 60 steps.
     static constexpr int32 Refresh = 6, Patience = 15, Finish = 120; // Something may pass in front for a second.
 
     // In view, or remembered from this seat.
@@ -232,7 +235,7 @@ class FSteer
     }
 
     // Walking into something looks like walking, until the position is compared.
-    bool GetsNowhere(const FJsonObject& Snapshot)
+    bool GetsNowhere(const FJsonObject& Snapshot, int32 Rate)
     {
         const TSharedPtr<FJsonObject>* Self;
         FVector Place = FVector::ZeroVector;
@@ -243,17 +246,23 @@ class FSteer
             return false;
         }
         (*Self)->TryGetNumberField(TEXT("z"), Place.Z);
-        if (!Mark || FVector::Distance(*Mark, Place) > 15)
+        if (Mark)
+            Stride = FMath::Max(Stride, FVector::Distance(Before, Place));
+        Before = Place;
+        // Headway is a small part of a second's walk. A player still turning has not set off yet.
+        const double Least = FMath::Min(15., .2 * Stride * Rate / Refresh);
+        if (!Mark || bHold || Yaw.IsActive() || FVector::Distance(*Mark, Place) > Least)
         {
             Mark = Place;
             Pushing = 0;
         }
-        return ++Pushing > Stuck;
+        Pushing += Refresh;
+        return Pushing > Rate;
     }
 
     bool Reached(const FJsonObject& Snapshot) const
     {
-        const FJsonObject* Entity = Move & Up && !Face.IsEmpty() ? Find(Snapshot, Face) : nullptr;
+        const FJsonObject* Entity = Move & Up && !Face.IsEmpty() ? Find(Snapshot, Face, false) : nullptr;
         bool bNear = false;
         return Entity && Entity->TryGetBoolField(TEXT("in_range"), bNear) && bNear;
     }
@@ -313,6 +322,7 @@ public:
         Left = 0;
         Missing = 0;
         Mark.Reset();
+        bHold = false;
     }
 
     // One closing event per wish. Empty when nothing was running.
@@ -399,9 +409,11 @@ public:
                 Ended = End(TEXT("interrupted"));
                 return 0;
             }
-            if (Reached(*Snapshot))
+            const bool bReached = Reached(*Snapshot);
+            bHold |= bReached;
+            if (bReached && (Left <= Refresh || !(Yaw.IsActive() || Pitch.IsActive())))
             {
-                // Walking up to something ends in front of it, not past it.
+                // Walking up to something ends in front of it, facing it, not past it.
                 Trouble.Reset();
                 Ended = End(TEXT("reached"));
                 return 0;
@@ -409,15 +421,24 @@ public:
             if (bCheck)
             {
                 LookIn = Refresh;
-                if (GetsNowhere(*Snapshot))
+                if (GetsNowhere(*Snapshot, Ease.Rate))
                 {
                     Trouble.Reset();
                     Ended = End(TEXT("stuck"));
                     return 0;
                 }
+                bHold = bReached;
                 bSeen = !Face.IsEmpty() && Find(*Snapshot, Face, false);
+                if (!Face.IsEmpty() && !bSeen)
+                {
+                    const FJsonObject* Memory = Find(*Snapshot, Face);
+                    if (!Memory)
+                        Missing = Patience; // The player can see that it is gone.
+                    else
+                        Memory->TryGetBoolField(TEXT("here"), bHold);
+                }
                 if (!Face.IsEmpty())
-                    Missing = View.bValid && Track(*Snapshot, View, 3, false) ? 0 : Missing + 1;
+                    Missing = View.bValid && Track(*Snapshot, View, 3, false) && Missing < Patience ? 0 : Missing + 1;
                 if (Missing >= Patience)
                 {
                     // Stop here. Walking on would carry the player past a place he cannot see.
@@ -427,7 +448,7 @@ public:
             }
         }
         Turn(View, bNewFrame, Ease, Input);
-        const uint8 Buttons = Move;
+        const uint8 Buttons = bHold ? 0 : Move;
         const bool bTurning = Yaw.IsActive() || Pitch.IsActive();
         bSeen &= !bTurning;
         const bool bUnsure = !Face.IsEmpty() && !bSeen;

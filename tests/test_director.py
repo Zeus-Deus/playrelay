@@ -159,6 +159,16 @@ class Playback(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((reply["ended"], reply["view"]["tick"]), ("stuck", self.tick))
         self.assertEqual(self.calls, ["steer", "cancel"])
 
+    async def test_a_replaced_steer_never_reports_the_end_of_the_next_one(self):
+        look = {"lease": "a", "ticks": 60, "turn": 30, "see_ms": 2000}
+        first = asyncio.create_task(self.director.call("player", "steer", look))
+        await asyncio.sleep(0.05)
+        second = asyncio.create_task(self.director.call("player", "steer", look))
+        await asyncio.sleep(0.05)
+        self.emit("steered", reason="done")
+        replies = await asyncio.wait_for(asyncio.gather(first, second), 1)
+        self.assertEqual([r["ended"] for r in replies], ["replaced", "done"])
+
     async def test_a_refused_steer_leaves_the_plan_running(self):
         await self.begin()
         with self.assertRaisesRegex(RelayError, "stale"):

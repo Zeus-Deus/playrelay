@@ -104,6 +104,7 @@ private:
     {
         TWeakObjectPtr<AActor> Actor;
         FVector Place;
+        double Reach;
     };
     mutable TMap<FString, FSighting> Seen;
     FVector WalkOrigin = FVector::ZeroVector;

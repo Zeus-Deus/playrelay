@@ -120,7 +120,9 @@ def serve(client: Client | Seats) -> None:
                 return picture({k: v for k, v in reply.items() if k != "jpeg"}, reply)
             if op == "steer" and "see_ms" in arguments:
                 with suppress(RelayError):  # Headless games have no picture. The view is still useful.
-                    return picture(reply, await dispatch("frame", seat))
+                    frame = await dispatch("frame", seat)
+                    facts = {key: value for key, value in frame.items() if key != "jpeg"}
+                    return picture({**reply, "frame": facts}, frame)
             return reply
         except RelayError as exc:
             return refusal(exc)

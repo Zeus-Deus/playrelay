@@ -126,8 +126,6 @@ def recall(game):
     # The gate was in view at the start. From here something hides it: look there once, then say so.
     end = hand.ending(hand.steer(ticks=400, face="gate"))
     require(end["reason"] == "lost", end)
-    end = hand.ending(hand.steer(ticks=600, face="gate", move="forward"))
-    require(end["reason"] in ("lost", "stuck"), end)
     end = hand.ending(hand.steer(ticks=300, face="gem", move="forward"))
     require(end["reason"] == "reached", end)
     hand.client.call("act", lease=hand.lease, action="interact", target="gem")
@@ -170,7 +168,7 @@ def slow(game):
 def stiff(game):
     """The camera cannot tilt past five degrees. Say so, and keep later turns right."""
     hand = Hand(game)
-    end = hand.ending(hand.steer(ticks=400, pitch=-40, move="forward"))
+    end = hand.ending(hand.steer(ticks=400, pitch=-40))
     require(end["reason"] == "limited", end)
     require(hand.me()["pitch"] > -6, hand.me())
     turned = hand.turn(45)

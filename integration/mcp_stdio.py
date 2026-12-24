@@ -133,6 +133,7 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(
                 (result.content[1].data, result.content[1].mimeType), ("/9j/2Q==", "image/jpeg")
             )
+        self.assertEqual(steered.structuredContent["frame"], {"number": 7})
         self.assertEqual([c.type for c in quiet.content], ["text"])
 
     async def test_call_before_listing(self):

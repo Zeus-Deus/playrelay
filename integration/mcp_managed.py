@@ -29,9 +29,12 @@ async def connect(*flags):
 
 
 async def call(session, op, *, error=None, **args):
-    # Like any client, remember the seat this session opened. Only stop needs it while there is one.
-    if op == "stop" and "seat" not in args and hasattr(session, "relay_seat"):
-        args["seat"] = session.relay_seat
+    # Like any client, pass the seat this session opened. seat=None leaves it out on purpose.
+    own = getattr(session, "relay_seat", None)
+    if op not in ("start", "sessions") and own is not None:
+        args.setdefault("seat", own)
+    if args.get("seat", own) is None:
+        args.pop("seat", None)
     reply = await session.call_tool("relay_" + op, args)
     value = reply.structuredContent
     if not isinstance(value, dict) or json.loads(reply.content[0].text) != value:
@@ -40,6 +43,8 @@ async def call(session, op, *, error=None, **args):
         raise AssertionError(f"{op}: expected {error}, received {value.get('code')}")
     if op == "start" and "seat" in value:
         session.relay_seat = value["seat"]
+    if op == "stop" and not error and args.get("seat") == own:
+        session.relay_seat = None
     return value
 
 
@@ -59,7 +64,7 @@ async def lifecycle(*flags):
             raise AssertionError("two chats were given one seat")
         if not first["running"] or first["attached"]:
             raise AssertionError("a new seat must run without a game")
-        await call(session, "observe", error="seat_required")
+        await call(session, "observe", seat=None, error="seat_required")
         if (await call(session, "stop", seat=second["seat"]))["running"]:
             raise AssertionError("stop left a broker")
         if not (await call(session, "status", seat=first["seat"]))["running"]:

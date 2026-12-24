@@ -83,7 +83,8 @@ class MediaTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("error", reply)
         self.assertIn("error", (await self.request(self.authority, "publish", role="human"))[0])
         self.assertEqual(
-            (await self.request(self.ticket("player")["token"], "frame"))[0]["error"]["code"], "forbidden"
+            (await self.request(self.ticket("inspector")["token"], "frame"))[0]["error"]["code"],
+            "forbidden",
         )
         reader, writer = await self.publish()
         for token, op in [(self.adapter["token"], "attach"), (self.authority, "publish")]:

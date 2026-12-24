@@ -184,7 +184,8 @@ class BrokerTests(unittest.IsolatedAsyncioTestCase):
         writer.write(encode({"v": 1, "frame": {"number": 2, "jpeg": "/9j/2Q=="}}))
         reply, _, _ = await self.send("spectator", "frame")
         self.assertEqual(reply.get("result", {}).get("number"), 2)
-        self.assertEqual((await self.send("player", "frame"))[0]["error"]["code"], "forbidden")
+        self.assertEqual((await self.send("player", "frame"))[0]["result"]["number"], 2)
+        self.assertEqual((await self.send("inspector", "frame"))[0]["error"]["code"], "forbidden")
 
     async def test_close_releases_live_game_before_joining_server(self):
         reader, writer = await self.attach()

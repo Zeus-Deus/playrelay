@@ -18,11 +18,15 @@ Keep the planned horizon short around choices. A human turn clears the old queue
 - `face` turns to an entity and keeps it in view. It also accepts one from `recalled`. With `move="forward"` the player stops in front of it, with reason `reached`. Otherwise `turn` is degrees from the current view (right is positive) and `pitch` is an absolute angle (up is positive).
 - `move` is held until you change it. `none` stands still.
 - `ticks` is how long you keep moving without another call, at most 600. The game counts it, so a silent client always lets go. A turn you started may finish.
-- The reply holds the current `view`, so one call per decision is enough. Ask for more ticks than your next decision takes and the player never stands still. `problem` reports what stopped the previous wish. The end is one `steered` event. Its `reason` is `done`, `time`, `interrupted` by a menu, `replaced` by another action, or one of the problems below.
-- The game eases each turn, up to 180° per second. It measures how the game answers a small mouse nudge first, so inverted or scaled mouse settings need no configuration. `blocked` means the view did not answer. `limited` means the game stopped the turn short. `lost` means the faced target is not in view, or not visible from here at its remembered place; the player keeps moving until the time is up.
+- The reply holds the current `view`, so one call per decision is enough. Add `see_ms=1500` to get the view after that time, or as soon as the move ends, with `ended` saying why. In a rendered game it includes the picture. Ask for more ticks than your next decision takes and the player never stands still. `problem` reports what stopped the previous wish. The end is one `steered` event. Its `reason` is `done`, `time`, `interrupted` by a menu, `replaced` by another action, `reached`, `stuck`, or one of the problems below. `stuck` means the player walked for a second without getting anywhere.
+- The game eases each turn, up to 180° per second. It measures how the game answers a small mouse nudge first, so inverted or scaled mouse settings need no configuration. `blocked` means the view did not answer. `limited` means the game stopped the turn short. `lost` means the faced target is not in view, or not visible from here at its remembered place; the player heads for the remembered place for a second and a half, then stops.
 - Steering replaces a running plan. Starting a journey such as `approach` replaces steering. A takeover ends both.
 
 Use `pursue` or `plan` when you know where to go. Steer to look around, follow something or move where no target exists. It needs the `steer` capability, which the Unreal adapter offers for first-person games. It is refused while a lab recording runs, because recordings do not store view motion.
+
+## See the place
+
+`relay_frame()` returns the picture on the player's screen as an image. Use it when the listed entities do not explain the place: open ground, an unmarked path, whatever blocks the way. Names, positions and events stay the way to act, and need no picture. A headless game has none and answers `not_ready`.
 
 ## What changed since the last survey?
 

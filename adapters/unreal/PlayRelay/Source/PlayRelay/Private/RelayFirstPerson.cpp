@@ -223,8 +223,7 @@ bool FPawnWorld::LooksEmpty(const FVector& Place) const
     if (!IsValid(PC))
         return false;
     PC->GetPlayerViewPoint(Eye, View);
-    FHitResult Hit;
-    return FVector::DotProduct((Place - Eye).GetSafeNormal(), View.Vector()) > .94 && !VisibleHit(*Pawn.Get(), Place, Hit);
+    return FVector::DotProduct((Place - Eye).GetSafeNormal(), View.Vector()) > .94 && ClearSight(*Pawn.Get(), Place);
 }
 
 void FPawnWorld::DescribeView(FObject Data, FObject Self) const

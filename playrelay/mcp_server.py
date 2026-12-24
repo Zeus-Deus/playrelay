@@ -3,6 +3,7 @@
 import asyncio
 import json
 from concurrent.futures import Future
+from contextlib import suppress
 from threading import BoundedSemaphore, Thread
 
 from mcp import types
@@ -89,6 +90,15 @@ def serve(client: Client | Seats) -> None:
             content=[types.TextContent(type="text", text=json.dumps(error))],
         )
 
+    def picture(facts: dict, frame: dict) -> types.CallToolResult:
+        return types.CallToolResult(
+            structuredContent=facts,
+            content=[
+                types.TextContent(type="text", text=json.dumps(facts)),
+                types.ImageContent(type="image", data=frame["jpeg"], mimeType="image/jpeg"),
+            ],
+        )
+
     # The protocol rejects integral floats and trailing newlines that JSON Schema accepts.
     @server.call_tool(validate_input=False)
     async def call_tool(name: str, arguments: dict) -> dict | types.CallToolResult:
@@ -105,7 +115,13 @@ def serve(client: Client | Seats) -> None:
         if op not in LIFECYCLE and (code := denial(role, op, arguments)):
             return refusal(RelayError(code, explain(op, arguments)))
         try:
-            return await dispatch(op, {**arguments, **seat})
+            reply = await dispatch(op, {**arguments, **seat})
+            if op == "frame":
+                return picture({k: v for k, v in reply.items() if k != "jpeg"}, reply)
+            if op == "steer" and "see_ms" in arguments:
+                with suppress(RelayError):  # Headless games have no picture. The view is still useful.
+                    return picture(reply, await dispatch("frame", seat))
+            return reply
         except RelayError as exc:
             return refusal(exc)
         except Exception:

@@ -1,6 +1,6 @@
 # Separate viewport transport
 
-On an Unreal development build, pass `-PlayRelayVideo` with the usual `-PlayRelay=` adapter ticket. Use the same version of the broker and plugin for video. No new ticket file, port, input path or player permission is needed. A spectator or human calls `frame` as before. The result is the latest `{number, jpeg}` with optional `age_ms`. Numbers can skip. For `jpeg-v2`, age includes time from GPU copy submission to the first write plus broker residency, not time spent decoding or displaying in a viewer. Treat an age of 1,500 ms or more as stale. `not_ready` means there is no fresh picture, not that the game is offline. A saturated viewer pool returns `busy`; retry later rather than building a queue.
+On an Unreal development build, pass `-PlayRelayVideo` with the usual `-PlayRelay=` adapter ticket. Use the same version of the broker and plugin for video. No new ticket file, port or input path is needed. A player, spectator or human calls `frame`. Over MCP it arrives as an image. The result is the latest `{number, jpeg}` with optional `age_ms`. Numbers can skip. For `jpeg-v2`, age includes time from GPU copy submission to the first write plus broker residency, not time spent decoding or displaying in a viewer. Treat an age of 1,500 ms or more as stale. `not_ready` means there is no fresh picture, not that the game is offline. A saturated viewer pool returns `busy`; retry later rather than building a queue.
 
 ## Why a second socket?
 

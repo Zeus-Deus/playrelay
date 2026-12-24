@@ -126,7 +126,10 @@ def recall(game):
     # The gate was in view at the start. From here something hides it: look there once, then say so.
     end = hand.ending(hand.steer(ticks=400, face="gate"))
     require(end["reason"] == "lost", end)
-    hand.ending(hand.steer(ticks=300, face="gem"))
+    end = hand.ending(hand.steer(ticks=600, face="gate", move="forward"))
+    require(end["reason"] in ("lost", "stuck"), end)
+    end = hand.ending(hand.steer(ticks=300, face="gem", move="forward"))
+    require(end["reason"] == "reached", end)
     hand.client.call("act", lease=hand.lease, action="interact", target="gem")
     time.sleep(0.2)
     view = hand.client.call("observe")
@@ -141,6 +144,21 @@ def recall(game):
         "taken_is_forgotten": True,
         "returned_to": "behind",
     }
+
+
+def wall(game):
+    """Walk into something without naming it. Say so within a second or two, not when the time is up."""
+    hand = Hand(game)
+    hand.turn(180)
+    begin = hand.steer(ticks=600, move="forward")
+    end = hand.ending(begin)
+    require(end["reason"] == "stuck" and end["tick"] - begin["tick"] < 300, (begin, end))
+    # One call can cover the whole move, and says how it ended.
+    reply = hand.steer(ticks=600, move="forward", see_ms=3000)
+    require(reply["ended"] == "stuck" and not reply["view"]["steering"], reply)
+    reply = hand.steer(ticks=40, move="back", see_ms=3000)
+    require(reply["ended"] == "done", reply)
+    return {"stuck_after_ticks": end["tick"] - begin["tick"]}
 
 
 def slow(game):
@@ -176,6 +194,7 @@ def scene(game):
 CASES = {
     "steady": (steady, []),
     "recall": (recall, ["-LatchLow"]),
+    "wall": (wall, []),
     "slow": (slow, []),
     "stiff": (stiff, ["-LatchLow", "-LatchStiff"]),
     "scene": (scene, ["-LatchScene"]),

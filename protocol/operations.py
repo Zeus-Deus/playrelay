@@ -78,6 +78,8 @@ _OPERATIONS = {
         "recalled and keeps it centred; with move=forward you stop in front of it. Otherwise turn is degrees from now "
         "(right is positive) and pitch is an angle (up is positive). Moving ends after ticks (60 is about a second) "
         "with a steered event, so ask for more than you need to think, and decide the next move while this one runs. "
+        "stuck means you walked against something: look, then turn. see_ms waits that long, or until the move ends, "
+        "before it returns the view, together with the picture if the game renders one. "
         "Replaces a running plan; use pursue or plan to go somewhere and use it. Needs the steer capability.",
         _object(
             "lease ticks",
@@ -90,6 +92,7 @@ _OPERATIONS = {
                 "enum": ["none", "forward", "back", "left", "right", "forward_left", "forward_right"],
             },
             ticks=_integer(1, 600),
+            see_ms=_integer(0, 3000),
         ),
     ),
     "discover": (
@@ -199,7 +202,14 @@ _OPERATIONS = {
         "Seconds since anyone played or watched. Answered by the broker, never the game.",
         _object(""),
     ),
-    "frame": (("spectator", "human"), True, "Read the latest native render as a base64 JPEG.", _object("")),
+    "frame": (
+        ("player", "spectator", "human"),
+        True,
+        "See the game's current picture, exactly what is on the player's screen. Look whenever the listed entities do "
+        "not explain the place: what blocks the way, where a path leads, what is worth a visit. Needs a rendered game "
+        "with the frame capability.",
+        _object(""),
+    ),
     "inspect": (
         _DEBUG,
         True,

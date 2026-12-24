@@ -203,9 +203,12 @@ class FSteer
     int32 Missing = 0;
     int32 Grace = 0;
     uint64 Frame = 0;
+    TOptional<FVector> Mark; // Where the player last made headway.
+    int32 Pushing = 0;
     bool bSeen = false; // The faced target was in view after the last turn ended.
 
-    static constexpr int32 Refresh = 6, Patience = 5, Finish = 120;
+    static constexpr int32 Stuck = 10; // Checks without headway: a second at 60 steps.
+    static constexpr int32 Refresh = 6, Patience = 15, Finish = 120; // Something may pass in front for a second.
 
     // In view, or remembered from this seat.
     static const FJsonObject* Find(const FJsonObject& Snapshot, const FString& Id, bool bMemory = true)
@@ -228,6 +231,26 @@ class FSteer
         return nullptr;
     }
 
+    // Walking into something looks like walking, until the position is compared.
+    bool GetsNowhere(const FJsonObject& Snapshot)
+    {
+        const TSharedPtr<FJsonObject>* Self;
+        FVector Place = FVector::ZeroVector;
+        if (!Move || !Snapshot.TryGetObjectField(TEXT("self"), Self) ||
+            !(*Self)->TryGetNumberField(TEXT("x"), Place.X) || !(*Self)->TryGetNumberField(TEXT("y"), Place.Y))
+        {
+            Mark.Reset();
+            return false;
+        }
+        (*Self)->TryGetNumberField(TEXT("z"), Place.Z);
+        if (!Mark || FVector::Distance(*Mark, Place) > 15)
+        {
+            Mark = Place;
+            Pushing = 0;
+        }
+        return ++Pushing > Stuck;
+    }
+
     bool Reached(const FJsonObject& Snapshot) const
     {
         const FJsonObject* Entity = Move & Up && !Face.IsEmpty() ? Find(Snapshot, Face) : nullptr;
@@ -239,7 +262,7 @@ class FSteer
     bool Track(const FJsonObject& Snapshot, const FView& View, double Slack, bool bNewWish)
     {
         const FJsonObject* Entity = Find(Snapshot, Face);
-        double Bearing, Elevation;
+        double Bearing, Elevation = 0;
         if (!Entity || !Entity->TryGetNumberField(TEXT("bearing"), Bearing))
             return false;
         if (Yaw.IsActive() || FMath::Abs(Bearing) > Slack)
@@ -247,7 +270,9 @@ class FSteer
         if (Entity->TryGetNumberField(TEXT("elevation"), Elevation) &&
             (Pitch.IsActive() || FMath::Abs(Elevation) > Slack))
             Pitch.Aim(View.Pitch, FMath::Clamp(View.Pitch + Elevation, -80., 80.), bNewWish);
-        return Yaw.IsActive() || Pitch.IsActive() || Find(Snapshot, Face, false);
+        // Walking keeps shifting a remembered place, so do not wait for the view to rest on it.
+        return Find(Snapshot, Face, false) || (Yaw.IsActive() && FMath::Abs(Bearing) > 20) ||
+               (Pitch.IsActive() && FMath::Abs(Elevation) > 20);
     }
 
     void Turn(const FView& View, bool bNewFrame, const FEase& Ease, FHumanInput& Input)
@@ -287,6 +312,7 @@ public:
         Move = 0;
         Left = 0;
         Missing = 0;
+        Mark.Reset();
     }
 
     // One closing event per wish. Empty when nothing was running.
@@ -338,7 +364,11 @@ public:
         if (bPitch)
             Pitch.Aim(View.Pitch, Level, true);
         if (bMove)
+        {
+            if (Move != Ways[Way])
+                Mark.Reset();
             Move = Ways[Way];
+        }
         Left = Ticks;
         Grace = Finish;
         LookIn = 0; // Check on the next step, so nobody walks into what he already stands at.
@@ -379,15 +409,20 @@ public:
             if (bCheck)
             {
                 LookIn = Refresh;
+                if (GetsNowhere(*Snapshot))
+                {
+                    Trouble.Reset();
+                    Ended = End(TEXT("stuck"));
+                    return 0;
+                }
                 bSeen = !Face.IsEmpty() && Find(*Snapshot, Face, false);
                 if (!Face.IsEmpty())
                     Missing = View.bValid && Track(*Snapshot, View, 3, false) ? 0 : Missing + 1;
                 if (Missing >= Patience)
                 {
-                    Face.Reset();
-                    Missing = 0;
-                    if (Trouble.IsEmpty())
-                        Trouble = TEXT("lost");
+                    // Stop here. Walking on would carry the player past a place he cannot see.
+                    Ended = End(TEXT("lost"));
+                    return 0;
                 }
             }
         }

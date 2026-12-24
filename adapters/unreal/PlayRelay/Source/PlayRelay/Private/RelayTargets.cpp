@@ -82,6 +82,18 @@ bool VisibleHit(const APawn& Pawn, const FVector& Point, FHitResult& Hit)
     return IsValid(PC) && InFrame(*PC, Point) && SightHit(Pawn, Point, Hit);
 }
 
+bool ClearSight(const APawn& Pawn, const FVector& Point)
+{
+    auto* PC = Cast<APlayerController>(Pawn.GetController());
+    if (!IsValid(PC) || !InFrame(*PC, Point))
+        return false;
+    FVector Eye;
+    FRotator Rotation;
+    PC->GetPlayerViewPoint(Eye, Rotation);
+    const FCollisionQueryParams Query(SCENE_QUERY_STAT(PlayRelayVisibility), false, &Pawn);
+    return !Pawn.GetWorld()->LineTraceTestByChannel(Eye, Point, ECC_Visibility, Query);
+}
+
 static bool InView(const APawn& Pawn, const AActor& Target)
 {
     FHitResult Hit;

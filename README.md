@@ -2,7 +2,7 @@
 
 Let an agent play your game, watch what it does, and take over when you want.
 
-PlayRelay connects an MCP client to a **development build**. The agent can ask to approach a gate by name. The game steers every tick, checks the rules and reports when the player arrives. No screenshots or timed key presses are needed to navigate.
+PlayRelay connects an MCP client to a **development build**. The agent can ask to approach a gate by name. The game steers every tick, checks the rules and reports when the player arrives. It can also look at the picture, turn and walk freely, and change its mind mid-step. No timed key presses are needed.
 
 ## Set up Hermes
 

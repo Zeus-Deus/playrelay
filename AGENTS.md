@@ -5,7 +5,7 @@ PlayRelay lets agents play, test and debug existing games. Target a stock Unreal
 ## Architecture
 
 - MCP and CLI clients send goals through a local broker. Both broker and engine adapters depend on the versioned protocol, never on each other’s internals.
-- The in-engine controller runs every tick without waiting for the model. Use stable IDs, named actions and events. Use images to verify presentation, not to guess controls.
+- The in-engine controller runs every tick without waiting for the model. Use stable IDs, named actions and events. Let players see the picture they would see. Never make an action depend on pixel coordinates.
 - Players obey game rules. Inspectors read diagnostics. Developers edit isolated builds. Keep privileged tools out of retail builds.
 - Add game mechanics as plugins with declared capabilities, permissions and conformance tests. Keep engine APIs in adapters. Add other engines only against the same tests.
 

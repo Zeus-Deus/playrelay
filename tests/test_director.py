@@ -44,6 +44,7 @@ class SteerContract(unittest.TestCase):
             {"move": "up"},
             {"face": "gate"},
             {"keys": ["interact"]},
+            {"see_ms": 3001},
         ):
             self.assertEqual(denial("player", "steer", {**wish, **bad}), "invalid_arguments", bad)
 
@@ -146,6 +147,17 @@ class Playback(unittest.IsolatedAsyncioTestCase):
         self.emit("arrived", target="gate")
         await asyncio.sleep(0.02)
         self.assertEqual(self.calls, ["approach", "steer"])
+
+    async def test_seeing_waits_for_the_end_of_the_move_but_never_blocks_a_cancel(self):
+        look = {"lease": "a", "ticks": 60, "turn": 30, "see_ms": 2000}
+        seen = asyncio.create_task(self.director.call("player", "steer", look))
+        await asyncio.sleep(0.05)
+        self.assertFalse(seen.done())
+        await asyncio.wait_for(self.director.call("player", "cancel", {"lease": "a"}), 0.5)
+        self.emit("steered", reason="stuck")
+        reply = await asyncio.wait_for(seen, 1)
+        self.assertEqual((reply["ended"], reply["view"]["tick"]), ("stuck", self.tick))
+        self.assertEqual(self.calls, ["steer", "cancel"])
 
     async def test_a_refused_steer_leaves_the_plan_running(self):
         await self.begin()

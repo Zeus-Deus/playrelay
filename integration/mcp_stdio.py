@@ -41,6 +41,8 @@ class Peer:
             started = self.started.wait(3)
             self.release.set()
             return {"started": started}
+        if op == "frame":
+            return {"number": 7, "jpeg": "/9j/2Q=="}
         if op == "describe":
             return {"started": self.started.wait(3)}
         return {"calls": self.calls.copy(), "note": "✓"}
@@ -118,6 +120,20 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(result.content), 1)
         self.assertEqual(json.loads(result.content[0].text), result.structuredContent)
         return result.structuredContent
+
+    async def test_a_picture_arrives_as_an_image(self):
+        async with connect() as (session, _):
+            seen = await session.call_tool("relay_frame", {})
+            wish = {"lease": "a", "ticks": 60, "turn": 30}
+            steered = await session.call_tool("relay_steer", {**wish, "see_ms": 5})
+            quiet = await session.call_tool("relay_steer", wish)
+        self.assertEqual(seen.structuredContent, {"number": 7})
+        for result in (seen, steered):
+            self.assertEqual([c.type for c in result.content], ["text", "image"])
+            self.assertEqual(
+                (result.content[1].data, result.content[1].mimeType), ("/9j/2Q==", "image/jpeg")
+            )
+        self.assertEqual([c.type for c in quiet.content], ["text"])
 
     async def test_call_before_listing(self):
         args = {"lease": "test-1", "action": "test", "target": "object"}

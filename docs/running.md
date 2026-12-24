@@ -23,7 +23,7 @@ The host needs Linux, Git, uv and a non-root account already authorized for loca
 
 Only the broker runs in Docker. `relay_start` uses `docker compose run --rm -T` with the [bundled service](../playrelay/compose.yaml) and a unique project. The broker binds IPv4 loopback on a random port. It shares the host network so the native game can use loopback; **this is not network isolation**. It runs without added privileges, with a read-only root, two read-only code mounts and one writable private session directory. Neither the game tree nor the Docker socket is mounted. No manual `up` or `down` is needed.
 
-**Play:** `relay_status` distinguishes a stopped broker, a broker waiting for a game, and an attached game. Every `relay_start` opens a private seat and returns its name. Pass `seat` to your later calls: chats often share one MCP process, and each has its own game there. Without `seat`, a call works only while there is a single open seat, and `relay_stop` always needs it. For an already built Unreal sample, set `TICKET` to the `adapter_ticket` path from `relay_start` and use the `UE` and `PROJECT` variables below:
+**Play:** `relay_status` distinguishes a stopped broker, a broker waiting for a game, and an attached game. Every `relay_start` opens a private seat and returns its name. Pass `seat` to your later calls: chats often share one MCP process, and each has its own game there. Without `seat`, you can only read, and only while a single seat is open. Playing and stopping always need it. For an already built Unreal sample, set `TICKET` to the `adapter_ticket` path from `relay_start` and use the `UE` and `PROJECT` variables below:
 
 ```sh
 "$UE/Engine/Binaries/Linux/UnrealEditor" "$PROJECT" -game -windowed "-PlayRelay=$TICKET"

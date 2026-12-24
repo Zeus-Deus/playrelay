@@ -50,6 +50,10 @@ public:
     virtual bool SupportsFirstPerson() const { return false; }
     virtual void HumanInput(const FHumanInput& Input) {}
     virtual void Cancel() = 0;
+    // True while a menu or a scene owns the controls. Ends agent steering at once.
+    virtual bool IsInputBlocked() const { return false; }
+    // Another driver takes the seat. Drop what the last one had seen.
+    virtual void Forget() {}
     virtual FObject Inspect() const { return MakeShared<FJsonObject>(); }
     virtual ISimulation* Simulation() { return nullptr; }
 };

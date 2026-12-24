@@ -1,0 +1,179 @@
+"""Look and move at once in an installed Latch copy, at any frame rate, and always let go."""
+
+import argparse
+import json
+import math
+import threading
+import time
+from itertools import pairwise
+from pathlib import Path
+from unittest.mock import patch
+
+from integration import host
+from integration.seat import require
+from playrelay.client import RelayError
+
+
+def wrap(angle):
+    return (angle + 180) % 360 - 180
+
+
+class Hand:
+    def __init__(self, game):
+        self.client = game.client()
+        self.lease = self.client.call("observe")["lease"]
+
+    def me(self):
+        return self.client.call("observe")["self"]
+
+    def steer(self, **wish):
+        return self.client.call("steer", lease=self.lease, **wish)
+
+    def ending(self, receipt, wait=12):
+        deadline = time.monotonic() + wait
+        while time.monotonic() < deadline:
+            events = self.client.call("events", after=receipt["seq"])["events"]
+            ends = [e for e in events if e["kind"] == "steered"]
+            if ends:
+                time.sleep(0.2)
+                events = self.client.call("events", after=receipt["seq"])["events"]
+                require(sum(e["kind"] == "steered" for e in events) == 1, events)
+                return ends[0]
+            time.sleep(0.02)
+        raise AssertionError("steering never ended")
+
+    def turn(self, angle, within=1.5):
+        before = self.me()["yaw"]
+        end = self.ending(self.steer(ticks=500, turn=angle))
+        turned = wrap(self.me()["yaw"] - before)
+        require(end["reason"] == "done" and abs(wrap(turned - angle)) < within, (angle, turned, end))
+        return round(turned, 2)
+
+
+def steady(game):
+    hand = Hand(game)
+    report = {"turns": [hand.turn(a) for a in (90, -45, 180, -180, 5)]}
+    rows, stop = [], threading.Event()
+    spectator = game.client("spectator")
+
+    def sample():
+        while not stop.is_set():
+            view = spectator.call("observe")
+            if not rows or view["tick"] != rows[-1][0]:
+                rows.append((view["tick"], view["self"]["yaw"], view["self"]["x"], view["self"]["y"]))
+
+    thread = threading.Thread(target=sample)
+    thread.start()
+    try:
+        for wish in (
+            {"move": "forward", "turn": 60},
+            {"turn": -90},
+            {"move": "left"},
+            {"turn": 40, "pitch": -15},
+        ):
+            hand.steer(ticks=120, **wish)
+            time.sleep(0.6)
+        # The client goes quiet. The game lets go at the promised tick.
+        last = hand.steer(ticks=30, move="forward")
+        end = hand.ending(last)
+    finally:
+        stop.set()
+        thread.join()
+    require(end["tick"] - last["tick"] == 30, (last, end))
+    fastest = max(abs(wrap(b[1] - a[1])) / (b[0] - a[0]) for a, b in pairwise(rows))
+    both = sum(abs(wrap(b[1] - a[1])) > 0.05 and math.dist(a[2:], b[2:]) > 0.05 for a, b in pairwise(rows))
+    require(fastest < 3.5 and both > 20, (fastest, both))
+    report.update(degrees_per_tick=round(fastest, 2), ticks_turning_while_moving=both)
+
+    # A person takes over in the middle of a turn.
+    hand.steer(ticks=300, turn=-170, move="forward")
+    time.sleep(0.4)
+    human = game.client("human")
+    seat = human.call("takeover")["lease"]
+    time.sleep(0.2)
+    before = hand.me()
+    time.sleep(0.3)
+    require(hand.me() == before, "the agent still moves after a takeover")
+    require(not hand.client.call("observe").get("recalled"), "the next driver inherits a memory")
+    try:
+        hand.steer(ticks=60, turn=10)
+        raise AssertionError("an old lease still steers")
+    except RelayError as error:
+        require(error.code == "stale_lease", error.code)
+    human.call("release", lease=seat)
+    return report
+
+
+def slow(game):
+    """Ten frames a second: six controller steps share each picture."""
+    hand = Hand(game)
+    return {"turns": [hand.turn(a, 2) for a in (90, -45, 120)]}
+
+
+def stiff(game):
+    """The camera cannot tilt past five degrees. Say so, and keep later turns right."""
+    hand = Hand(game)
+    end = hand.ending(hand.steer(ticks=400, pitch=-40, move="forward"))
+    require(end["reason"] == "limited", end)
+    require(hand.me()["pitch"] > -6, hand.me())
+    turned = hand.turn(45)
+    end = hand.ending(hand.steer(ticks=300, pitch=4))
+    require(end["reason"] == "done" and abs(hand.me()["pitch"] - 4) < 1.5, (end, hand.me()))
+    return {"limited": True, "turn_after": turned}
+
+
+def scene(game):
+    """A scene takes the controls. Steering ends and must not resume when they come back."""
+    hand = Hand(game)
+    end = hand.ending(hand.steer(ticks=600, move="forward", turn=5))
+    require(end["reason"] == "interrupted", end)
+    before = hand.me()
+    time.sleep(1.6)
+    after = hand.me()
+    require(math.dist((before["x"], before["y"]), (after["x"], after["y"])) < 40, (before, after))
+    return {"interrupted": True, "turn_after": hand.turn(90)}
+
+
+CASES = {
+    "steady": (steady, []),
+    "slow": (slow, []),
+    "stiff": (stiff, ["-LatchLow", "-LatchStiff"]),
+    "scene": (scene, ["-LatchScene"]),
+}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--project", required=True, type=Path)
+    parser.add_argument("--engine", required=True, type=Path)
+    parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--startup", type=int, default=120)
+    parser.add_argument("--case", choices=CASES, default="steady")
+    options = parser.parse_args()
+    options.render = options.window = options.course = False
+    play, extra = CASES[options.case]
+    flags = [
+        "-PlayRelayAuto",
+        "-PlayRelayFirstPerson",
+        "-PlayRelayExitOnDisconnect",
+        "-DisablePlugins=UdpMessaging,TcpMessaging",
+        *extra,
+    ]
+    command = host.launch_command
+
+    def launch(launched):
+        argv = command(launched)
+        # The last ExecCmds would otherwise win over the slow case.
+        return [a.replace("t.MaxFPS 60", "t.MaxFPS 10") if options.case == "slow" else a for a in argv]
+
+    with (
+        patch.object(host, "PROJECT", options.project.resolve(strict=True)),
+        patch.object(host, "launch_command", launch),
+        host.Game(options, lab=False, extra=flags) as game,
+    ):
+        report = play(game)
+    print(json.dumps({"engine": game.info["engine"], "case": options.case, **report}))
+
+
+if __name__ == "__main__":
+    main()

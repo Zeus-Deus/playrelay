@@ -42,8 +42,10 @@ bool FPawnWorld::Tracked(const FPawnTarget& Target) const
 
 bool FPawnWorld::Recalled(const FPawnTarget& Target) const
 {
-    // A player remembers a place he has seen and can walk back to it, as long as nothing hides it.
-    return bFirstPerson && Target.Tracked && Seen.Contains(Target.Id) && Tracked(Target);
+    // A player can walk back to a place he has seen, but does not know what changed behind him.
+    const FSighting* Sighting = Seen.Find(Target.Id);
+    return bFirstPerson && Target.Tracked && Sighting && Target.Actor.IsValid() && Sighting->Actor == Target.Actor &&
+           Sighting->Place.Equals(Target.Actor->GetActorLocation(), 50);
 }
 
 bool FPawnWorld::Blocked() const { return InputBlocked && InputBlocked(); }
@@ -74,7 +76,7 @@ FObject FPawnWorld::Observe() const
     Data->SetObjectField(TEXT("ui"), UI);
     Data->SetStringField(TEXT("objective"), Objective ? Objective() : FString());
     Data->SetStringField(TEXT("goal"), !Offer.IsEmpty() ? Offer : !Walk.IsEmpty() ? Walk :
-                         !Stance.IsEmpty() ? Stance : Goal);
+                         !Stance.IsEmpty() ? Stance : !Goal.IsEmpty() ? Goal : Look);
     TArray<TSharedPtr<FJsonValue>> Entities;
     if (Pawn.IsValid())
     {
@@ -86,11 +88,14 @@ FObject FPawnWorld::Observe() const
         if (bFirstPerson)
         {
             DescribeView(Data, Self);
-            Seen.Append(InView);
-            TArray<TSharedPtr<FJsonValue>> Behind;
             for (const FPawnTarget& Target : Targets)
-                if (!InView.Contains(Target.Id) && Recalled(Target))
-                    Behind.Add(MakeShared<FJsonValueString>(Target.Id));
+                if (InView.Contains(Target.Id) && (Seen.Contains(Target.Id) || Seen.Num() < 256))
+                    Seen.Add(Target.Id, {Target.Actor, Target.Actor->GetActorLocation()});
+            // From memory only. Checking now would tell the player what happens out of view.
+            TArray<TSharedPtr<FJsonValue>> Behind;
+            for (const auto& Sighting : Seen)
+                if (!InView.Contains(Sighting.Key))
+                    Behind.Add(MakeShared<FJsonValueString>(Sighting.Key));
             Data->SetArrayField(TEXT("recalled"), MoveTemp(Behind));
         }
         if (Offers)
@@ -290,6 +295,8 @@ void FPawnWorld::ContinueInput()
 
 FEvent FPawnWorld::Step(uint8 Buttons)
 {
+    if (Look.IsEmpty() && Goal.IsEmpty())
+        TurnRate = FVector2D::ZeroVector;
     if (!Look.IsEmpty() && CanAct())
         AdvanceLook();
     if (Offer.IsEmpty())
@@ -325,7 +332,7 @@ FEvent FPawnWorld::Move(uint8 Buttons)
 {
     if (!Pawn.IsValid() || Blocked())
     {
-        const FString Id = !Walk.IsEmpty() ? Walk : !Stance.IsEmpty() ? Stance : Goal;
+        const FString Id = !Walk.IsEmpty() ? Walk : !Stance.IsEmpty() ? Stance : !Goal.IsEmpty() ? Goal : Look;
         Cancel();
         return Id.IsEmpty() ? FEvent{} : FEvent::Refuse(TEXT("interrupted"), Id, TEXT("pawn"));
     }

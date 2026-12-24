@@ -108,6 +108,26 @@ void ALatchMode::Tick(float DeltaSeconds)
         return;
     }
     auto* PC = GetWorld()->GetFirstPlayerController();
+    if (PC && PC->GetPawn() && FParse::Param(FCommandLine::Get(), TEXT("LatchScene")))
+    {
+        // A scene that takes the controls for a second, a few steps into the room.
+        const double Now = GetWorld()->GetTimeSeconds();
+        const double X = PC->GetPawn()->GetActorLocation().X;
+        if (SceneStart < 0)
+            SceneStart = X;
+        if (SceneEnd == 0 && X > SceneStart + 200)
+        {
+            SceneEnd = Now + 1;
+            PC->SetIgnoreMoveInput(true);
+            PC->SetIgnoreLookInput(true);
+        }
+        if (SceneEnd > 0 && Now > SceneEnd)
+        {
+            SceneEnd = -1;
+            PC->SetIgnoreMoveInput(false);
+            PC->SetIgnoreLookInput(false);
+        }
+    }
     if (Shutter && PC && PC->GetPawn() && PC->GetPawn()->GetActorLocation().X > Shutter->X - 350)
         DropShutter();
     if (PC && PC->WasInputKeyJustPressed(EKeys::E))

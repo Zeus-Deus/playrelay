@@ -63,6 +63,9 @@ python3 -B -m playrelay init "$project" --extension
 PYTHONPATH=. python3 -B tests/fixtures/unreal/extension.py --engine "$UE" --project "$project" --out "$work/auto" --auto
 PYTHONPATH=. python3 -B tests/fixtures/unreal/extension.py --engine "$UE" --project "$project" --out "$work/project"
 PYTHONPATH=. python3 -B tests/fixtures/unreal/extension.py --engine "$UE" --project "$project" --out "$work/plan" --plan
+for case in steady slow stiff scene; do
+  PYTHONPATH=. python3 -B tests/fixtures/unreal/steer.py --engine "$UE" --project "$project" --out "$work/$case" --case "$case"
+done
 ```
 
 These are scripted NullRHI gameplay checks, not rendered images, browser input or desktop keyboard tests. Keep the output directories private. The [original Latch runs](unreal-binding.md#reproduce-the-headless-check) remain separate controls.

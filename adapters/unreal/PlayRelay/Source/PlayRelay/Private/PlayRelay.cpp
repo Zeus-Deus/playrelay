@@ -112,6 +112,7 @@ public:
     void Handoff(EDriver Next)
     {
         World.Cancel();
+        World.Forget();
         if (Lab)
             Lab->OnAction({}, {}, {TEXT("cancelled"), {}, {}, {}});
         if (Next != EDriver::Agent)
@@ -199,6 +200,8 @@ public:
                 Step();
             return Success(Stamp());
         }
+        if (Op == TEXT("record"))
+            Events.Append(Tick, Steer.End(TEXT("interrupted"))); // A tape holds buttons, not view motion.
         auto Data = MakeShared<FJsonObject>();
         const FString Reason = Lab->Execute(Op, Args, Request, Data);
         if (!Reason.IsEmpty())
@@ -348,9 +351,7 @@ public:
             if (!World.SupportsFirstPerson() || (Lab && Lab->IsRecording()))
                 return Error(TEXT("unsupported"));
             const auto Snapshot = World.Observe();
-            const TSharedPtr<FJsonObject>* UI;
-            if (Snapshot->TryGetObjectField(TEXT("ui"), UI) && (*UI)->HasTypedField<EJson::Boolean>(TEXT("menu")) &&
-                (*UI)->GetBoolField(TEXT("menu")))
+            if (World.IsInputBlocked() || FSteer::InMenu(*Snapshot))
                 return Error(TEXT("input_blocked"));
             if (const FString Reason = Steer.Request(Args, *Snapshot); !Reason.IsEmpty())
                 return Error(Reason, Stamp());
@@ -382,9 +383,9 @@ public:
                     return Error(TEXT("invalid_arguments"));
                 Args.TryGetStringField(TEXT("target"), Target);
                 Event = Mechanics.Invoke(World, Action, Target);
-                // A journey takes the controls. A jump, a shot or a door does not interrupt walking.
+                // An action that takes time takes the controls. A shot or a door does not interrupt walking.
                 if (Event.Kind == TEXT("started"))
-                    Steer.Stop();
+                    Events.Append(Tick, Steer.End(TEXT("replaced")));
             }
             Events.Append(Tick, Event);
             if (Lab)

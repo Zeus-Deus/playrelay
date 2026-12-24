@@ -68,6 +68,60 @@ class SeatTests(unittest.TestCase):
         self.assertFalse(self.seats.call("stop", seat=one["seat"])["running"])
         self.refused("unknown_seat", "observe", seat=one["seat"])
 
+    def test_nobody_plays_a_game_without_naming_it(self):
+        self.seats.call("start")
+        for op, args in (
+            ("act", {"action": "jump"}),
+            ("steer", {"ticks": 60}),
+            ("cancel", {}),
+            ("plan", {}),
+        ):
+            self.refused("seat_required", op, lease="another-chat", **args)
+
+    def test_a_stop_and_a_start_of_one_seat_never_leave_a_dead_ticket(self):
+        for _ in range(6):
+            self.seats.call("start", seat="shared")
+            with ThreadPoolExecutor(2) as chats:
+                stop = chats.submit(self.seats.call, "stop", seat="shared")
+                start = chats.submit(self.seats.call, "start", seat="shared")
+                stop.result()
+                ticket = Path(start.result()["adapter_ticket"])
+            rows = self.seats.call("status").get("seats", [])
+            open_ = self.seats.call("status").get("seat") == "shared" or bool(rows)
+            self.assertEqual(ticket.exists(), open_)
+            if open_:
+                self.seats.call("stop", seat="shared")
+
+    def test_one_failed_start_does_not_orphan_the_next(self):
+        from playrelay.managed import ManagedPlayer
+
+        real, first = ManagedPlayer._start, []
+
+        def flaky(player):
+            first.append(1)
+            if len(first) == 1:
+                raise RelayError("start_failed")
+            return real(player)
+
+        with patch.object(ManagedPlayer, "_start", flaky), ThreadPoolExecutor(2) as chats:
+            tries = [chats.submit(self.seats.call, "start", seat="shared") for _ in range(2)]
+            good = [t.result() for t in tries if not t.exception()]
+        self.assertEqual(len(good), 1)
+        self.assertTrue(self.seats.call("status", seat="shared")["running"])
+
+    def test_at_the_limit_only_an_old_seat_without_a_game_is_reclaimed(self):
+        names = [self.seats.call("start")["seat"] for _ in range(LIMIT)]
+        self.refused("seat_limit", "start")
+        with patch("playrelay.seats.UNUSED_S", 0):
+            fresh = self.seats.call("start")
+        self.refused("unknown_seat", "status", seat=names[0])
+        self.assertTrue(self.seats.call("status", seat=fresh["seat"])["running"])
+        playing = patch.object(
+            Seats, "_row", staticmethod(lambda item: {"seat": item[0], "game": "Garden"})
+        )
+        with patch("playrelay.seats.UNUSED_S", 0), playing:
+            self.refused("seat_limit", "start")
+
     def test_seats_are_bounded_and_a_failed_start_leaves_none(self):
         with patch("playrelay.managed.ManagedPlayer._start", side_effect=RelayError("start_failed")):
             self.refused("start_failed", "start")

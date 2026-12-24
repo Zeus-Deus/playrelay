@@ -1,5 +1,6 @@
 #pragma once
 
+#include "CoreGlobals.h"
 #include "PlayRelay.h"
 
 namespace PlayRelay
@@ -20,17 +21,38 @@ struct FEase
     }
 };
 
+struct FView
+{
+    double Yaw = 0, Pitch = 0;
+    bool bValid = false;
+
+    FView() = default;
+    explicit FView(const FJsonObject& Snapshot)
+    {
+        // Bindings report the view with the player or beside it.
+        const TSharedPtr<FJsonObject>* Self;
+        const auto Read = [this](const FJsonObject& From)
+        {
+            return From.TryGetNumberField(TEXT("yaw"), Yaw) && From.TryGetNumberField(TEXT("pitch"), Pitch) &&
+                   FMath::IsFinite(Yaw) && FMath::IsFinite(Pitch);
+        };
+        bValid = (Snapshot.TryGetObjectField(TEXT("self"), Self) && Read(**Self)) || Read(Snapshot);
+    }
+};
+
 /**
  * Turns one view axis through the game's own mouse input. Games scale, smooth, invert or limit the
- * mouse, so measure degrees per count once from a tiny nudge, follow a planned heading, then correct
- * against the view the game reports.
+ * mouse, so measure degrees per count from a tiny nudge, follow a planned heading, then compare with
+ * the view the game reports. Every finished turn corrects the measurement, and a failed one discards it.
  */
 class FSteerAxis
 {
     double Learned = 0; // Degrees per count, sign included. Zero until the game has answered.
-    double Heading = 0, Base = 0, Last = 0, Speed = 0, Fraction = 0, Target = 0;
-    int32 Sent = 0, Quiet = 0, Waited = 0, Fixes = 0;
-    bool bActive = false;
+    double Heading = 0, Last = 0, Speed = 0, Fraction = 0, Target = 0;
+    double Anchor = 0, Planned = 0; // The last resting view, and how far the plan has turned since.
+    uint64 Frame = 0;
+    int32 Sent = 0, Quiet = 0, Waited = 0, Fixes = 0, Way = 1;
+    bool bActive = false, bFailed = false;
 
     static constexpr int32 Nudge = 8, Rest = 4, Patience = 30, MaxFixes = 3;
 
@@ -39,93 +61,129 @@ class FSteerAxis
         return FMath::Abs(FRotator::NormalizeAxis(Target - Heading)) < .05 && FMath::Abs(Speed) < .05;
     }
 
+    void Measure(double View)
+    {
+        Learned = 0;
+        Last = View;
+        Sent = Quiet = Waited = 0;
+        Way = 1;
+    }
+
+    void SetAnchor(double View)
+    {
+        Heading = Anchor = View;
+        Planned = Speed = Fraction = 0;
+        Quiet = Waited = 0;
+    }
+
 public:
     enum class EResult : uint8 { Turning, Faced, Blocked, Limited };
 
     bool IsActive() const { return bActive; }
-    bool NeedsView() const { return bActive && (Learned == 0 || Settling()); }
+    bool NeedsView() const { return bActive && (Learned == 0 ? Sent == 0 || Sent == Nudge : Settling()); }
     void Stop() { bActive = false; }
+    void Forgive() { bFailed = false; }
 
-    void Aim(double View, double NewTarget)
+    // A tracked target moves on its own. Only a new wish earns new attempts.
+    void Aim(double View, double NewTarget, bool bNewWish)
     {
+        if (bFailed)
+            return;
         if (!bActive)
         {
-            Heading = Base = Last = View;
-            Speed = Fraction = 0;
-            Sent = Quiet = Waited = 0;
+            SetAnchor(View);
+            if (Learned == 0)
+                Measure(View);
         }
+        if (!bActive || bNewWish)
+            Fixes = 0;
         bActive = true;
         Target = NewTarget;
-        Fixes = 0;
     }
 
-    // View is read only when NeedsView() was true.
-    EResult Step(double View, const FEase& Ease, int32& Count)
+    EResult Step(double View, bool bValid, const FEase& Ease, int32& Count)
     {
         Count = 0;
         const bool bLook = NeedsView();
         if (bLook)
         {
+            if (!bValid)
+                return Fail(EResult::Blocked);
+            // Several controller steps can share one engine frame, and the view changes once per frame.
+            if (Frame == GFrameCounter)
+                return EResult::Turning;
+            Frame = GFrameCounter;
             Quiet = FMath::Abs(FRotator::NormalizeAxis(View - Last)) < .01 ? Quiet + 1 : 0;
             Last = View;
         }
         if (Learned == 0)
         {
+            if (bLook && Quiet < Rest && ++Waited < Patience) // Head bob never rests. Go on without.
+                return EResult::Turning;
             if (Sent < Nudge)
             {
-                ++Sent;
-                Quiet = 0;
-                Count = 1;
+                if (Sent++ == 0)
+                    Anchor = View;
+                Quiet = Waited = 0;
+                Count = Way;
                 return EResult::Turning;
             }
-            const double Moved = FRotator::NormalizeAxis(View - Base);
-            const bool bMoved = FMath::Abs(Moved) >= .02;
-            if (Quiet < Rest || (!bMoved && ++Waited < Patience))
-                return EResult::Turning;
-            if (!bMoved)
+            const double Moved = FRotator::NormalizeAxis(View - Anchor);
+            if (FMath::Abs(Moved) < .02)
             {
-                Stop();
-                return EResult::Blocked;
+                if (++Waited < Patience)
+                    return EResult::Turning;
+                if (Way < 0)
+                    return Fail(EResult::Blocked);
+                // The view may rest against a limit. Try the other way once.
+                Way = -1;
+                Sent = Waited = 0;
+                return EResult::Turning;
             }
-            Learned = Moved / Sent;
-            Heading = View;
+            Learned = Moved / (Way * Sent);
+            SetAnchor(View);
         }
         else if (bLook)
         {
             Speed = 0;
-            if (Quiet < Rest)
+            if (Quiet < Rest && ++Waited < Patience)
                 return EResult::Turning;
-            if (FMath::Abs(FRotator::NormalizeAxis(Target - View)) <= .75)
+            const double Left = FRotator::NormalizeAxis(Target - View);
+            const double Moved = Planned + FRotator::NormalizeAxis(View - Anchor - Planned);
+            const double Ratio = FMath::Abs(Planned) >= 3 ? Moved / Planned : 1;
+            if (FMath::Abs(Left) <= .75)
             {
+                Learned *= Ratio;
                 Stop();
                 return EResult::Faced;
             }
             if (Fixes++ == MaxFixes)
+                return Fail(EResult::Limited);
+            SetAnchor(View);
+            if (Ratio < .25 || Ratio > 4)
             {
-                Stop();
-                return EResult::Limited;
+                Measure(View);
+                return EResult::Turning;
             }
-            Heading = View;
+            Learned *= Ratio;
         }
         Speed = Ease.Next(Speed, FRotator::NormalizeAxis(Target - Heading));
         Heading = FRotator::NormalizeAxis(Heading + Speed);
+        Planned += Speed;
         const double Exact = Speed / Learned + Fraction;
         Count = FMath::Clamp(FMath::RoundToInt32(Exact), -2048, 2048);
         Fraction = FMath::Clamp(Exact - Count, -1., 1.);
         return EResult::Turning;
     }
-};
 
-struct FView
-{
-    double Yaw = 0, Pitch = 0;
-    bool bValid = false;
-
-    explicit FView(const FJsonObject& Snapshot)
+private:
+    EResult Fail(EResult Result)
     {
-        const TSharedPtr<FJsonObject>* Self;
-        bValid = Snapshot.TryGetObjectField(TEXT("self"), Self) && (*Self)->TryGetNumberField(TEXT("yaw"), Yaw) &&
-                 (*Self)->TryGetNumberField(TEXT("pitch"), Pitch) && FMath::IsFinite(Yaw) && FMath::IsFinite(Pitch);
+        // A limit or a scripted camera looks like a wrong scale. Do not carry it into the next turn.
+        Learned = 0;
+        bFailed = true;
+        Stop();
+        return Result;
     }
 };
 
@@ -134,9 +192,13 @@ class FSteer
 {
     FSteerAxis Yaw, Pitch;
     FString Face;
+    FString Trouble;
     uint8 Move = 0;
     int32 Left = 0;
-    int32 RefreshIn = 0;
+    int32 LookIn = 0;
+    int32 Missing = 0;
+
+    static constexpr int32 Refresh = 6, Patience = 5;
 
     static const FJsonObject* Find(const FJsonObject& Snapshot, const FString& Id)
     {
@@ -153,22 +215,44 @@ class FSteer
     }
 
     // False when the target is not in view or the game reports no direction to it.
-    bool Track(const FJsonObject& Snapshot, const FView& View, double Slack)
+    bool Track(const FJsonObject& Snapshot, const FView& View, double Slack, bool bNewWish)
     {
         const FJsonObject* Entity = Find(Snapshot, Face);
         double Bearing, Elevation;
         if (!Entity || !Entity->TryGetNumberField(TEXT("bearing"), Bearing))
             return false;
         if (Yaw.IsActive() || FMath::Abs(Bearing) > Slack)
-            Yaw.Aim(View.Yaw, View.Yaw + Bearing);
+            Yaw.Aim(View.Yaw, View.Yaw + Bearing, bNewWish);
         if (Entity->TryGetNumberField(TEXT("elevation"), Elevation) &&
             (Pitch.IsActive() || FMath::Abs(Elevation) > Slack))
-            Pitch.Aim(View.Pitch, FMath::Clamp(View.Pitch + Elevation, -80., 80.));
+            Pitch.Aim(View.Pitch, FMath::Clamp(View.Pitch + Elevation, -80., 80.), bNewWish);
         return true;
+    }
+
+    void Turn(const FView& View, const FEase& Ease, FHumanInput& Input)
+    {
+        for (FSteerAxis* Axis : {&Yaw, &Pitch})
+        {
+            if (!Axis->IsActive())
+                continue;
+            const bool bYaw = Axis == &Yaw;
+            const auto Result = Axis->Step(bYaw ? View.Yaw : View.Pitch, View.bValid, Ease, bYaw ? Input.DX : Input.DY);
+            if (Trouble.IsEmpty() && Result == FSteerAxis::EResult::Blocked)
+                Trouble = TEXT("blocked");
+            else if (Trouble.IsEmpty() && Result == FSteerAxis::EResult::Limited)
+                Trouble = TEXT("limited");
+        }
     }
 
 public:
     bool IsRunning() const { return Left > 0; }
+
+    static bool InMenu(const FJsonObject& Snapshot)
+    {
+        const TSharedPtr<FJsonObject>* UI;
+        bool bMenu = false;
+        return Snapshot.TryGetObjectField(TEXT("ui"), UI) && (*UI)->TryGetBoolField(TEXT("menu"), bMenu) && bMenu;
+    }
 
     void Stop()
     {
@@ -176,8 +260,20 @@ public:
         Yaw.Stop();
         Pitch.Stop();
         Face.Reset();
+        Trouble.Reset();
         Move = 0;
         Left = 0;
+        Missing = 0;
+    }
+
+    // One closing event per wish. Empty when nothing was running.
+    FEvent End(const TCHAR* Outcome)
+    {
+        if (!IsRunning())
+            return {};
+        FEvent Ended{TEXT("steered"), {}, Trouble.IsEmpty() ? FString(Outcome) : Trouble, {}};
+        Stop();
+        return Ended;
     }
 
     /** Empty when accepted. Changes nothing on refusal. */
@@ -187,85 +283,91 @@ public:
             {TEXT("left"), EButton::Left}, {TEXT("right"), EButton::Right}, {TEXT("forward_left"), Up | EButton::Left},
             {TEXT("forward_right"), Up | EButton::Right}};
         const FView View(Snapshot);
-        int32 Ticks, Turn = 0, Level = 0;
+        int32 Ticks, Angle = 0, Level = 0;
         FString Way, Name;
         const bool bTurn = Args.HasField(TEXT("turn")), bPitch = Args.HasField(TEXT("pitch"));
         const bool bFace = Args.HasField(TEXT("face")), bMove = Args.HasField(TEXT("move"));
         if (!Args.TryGetNumberField(TEXT("ticks"), Ticks) || Ticks < 1 || Ticks > 600 || (bFace && (bTurn || bPitch)) ||
-            (bTurn && (!Args.TryGetNumberField(TEXT("turn"), Turn) || FMath::Abs(Turn) > 180)) ||
+            (bTurn && (!Args.TryGetNumberField(TEXT("turn"), Angle) || FMath::Abs(Angle) > 180)) ||
             (bPitch && (!Args.TryGetNumberField(TEXT("pitch"), Level) || FMath::Abs(Level) > 80)) ||
             (bFace && !Args.TryGetStringField(TEXT("face"), Name)) ||
             (bMove && (!Args.TryGetStringField(TEXT("move"), Way) || !Ways.Contains(Way))))
             return TEXT("invalid_arguments");
         if ((bTurn || bPitch || bFace) && !View.bValid)
             return TEXT("no_view");
+        double Bearing;
+        const FJsonObject* Entity = bFace ? Find(Snapshot, Name) : nullptr;
+        if (bFace && (!Entity || !Entity->TryGetNumberField(TEXT("bearing"), Bearing)))
+            return TEXT("not_visible");
+        Yaw.Forgive();
+        Pitch.Forgive();
+        Trouble.Reset();
+        Missing = 0;
         if (bFace)
         {
-            const FString Before = MoveTemp(Face);
             Face = Name;
-            if (!Track(Snapshot, View, 0))
-            {
-                Face = Before;
-                return TEXT("not_visible");
-            }
-            RefreshIn = 6;
+            Track(Snapshot, View, 0, true);
         }
         if (bTurn || bPitch)
             Face.Reset();
-        if (bTurn)
-            Yaw.Aim(View.Yaw, View.Yaw + Turn);
+        if (bTurn) // A half turn has no shorter side. Keep the one that was asked for.
+            Yaw.Aim(View.Yaw, View.Yaw + FMath::Clamp(double(Angle), -179.5, 179.5), true);
         if (bPitch)
-            Pitch.Aim(View.Pitch, Level);
+            Pitch.Aim(View.Pitch, Level, true);
         if (bMove)
             Move = Ways[Way];
         Left = Ticks;
+        LookIn = Refresh;
         return {};
     }
 
     /** One controller step. Returns the held buttons, and an event when the wish has ended. */
     uint8 Step(const IWorld& World, const FEase& Ease, FHumanInput& Input, FEvent& Ended)
     {
-        const bool bTrack = !Face.IsEmpty() && --RefreshIn <= 0;
-        if (bTrack || Yaw.NeedsView() || Pitch.NeedsView())
+        if (World.IsInputBlocked())
         {
-            // Observation runs the game's own sight tests, so ask only when the answer is needed.
-            const auto Snapshot = World.Observe();
-            const FView View(*Snapshot);
-            if (bTrack && View.bValid)
-            {
-                Track(*Snapshot, View, 3);
-                RefreshIn = 6;
-            }
-            Turn(View, Ease, Input, Ended);
+            Trouble.Reset();
+            Ended = End(TEXT("interrupted"));
+            return 0;
         }
-        else
-            Turn(FView(*MakeShared<FJsonObject>()), Ease, Input, Ended);
-        const uint8 Buttons = Move;
-        const bool bDone = !Move && Face.IsEmpty() && !Yaw.IsActive() && !Pitch.IsActive();
-        const bool bFaced = !Move && !Face.IsEmpty() && !Yaw.IsActive() && !Pitch.IsActive();
-        if (--Left <= 0 || bDone || bFaced)
+        // Observation runs the game's own sight tests, so ask only when the answer is needed.
+        const bool bCheck = --LookIn <= 0;
+        FView View;
+        if (bCheck || Yaw.NeedsView() || Pitch.NeedsView())
         {
-            const bool bLate = Yaw.IsActive() || Pitch.IsActive();
-            if (Ended.Kind.IsEmpty())
-                Ended = {TEXT("steered"), bLate ? TEXT("time") : TEXT("done"), {}, TEXT("steer")};
-            Stop();
+            const auto Snapshot = World.Observe();
+            View = FView(*Snapshot);
+            if (InMenu(*Snapshot))
+            {
+                Trouble.Reset();
+                Ended = End(TEXT("interrupted"));
+                return 0;
+            }
+            if (bCheck)
+            {
+                LookIn = Refresh;
+                if (!Face.IsEmpty())
+                    Missing = View.bValid && Track(*Snapshot, View, 3, false) ? 0 : Missing + 1;
+                if (Missing >= Patience)
+                {
+                    Face.Reset();
+                    Missing = 0;
+                    if (Trouble.IsEmpty())
+                        Trouble = TEXT("lost");
+                }
+            }
+        }
+        Turn(View, Ease, Input);
+        const uint8 Buttons = Move;
+        const bool bTurning = Yaw.IsActive() || Pitch.IsActive();
+        const bool bSettled = !Move && !bTurning && !Missing;
+        --Left;
+        if (Left <= 0 || bSettled)
+        {
+            Left = 1; // End() reports a wish that is still running.
+            Ended = End(bTurning || Missing ? TEXT("time") : TEXT("done"));
         }
         return Buttons;
-    }
-
-private:
-    void Turn(const FView& View, const FEase& Ease, FHumanInput& Input, FEvent& Ended)
-    {
-        for (FSteerAxis* Axis : {&Yaw, &Pitch})
-        {
-            if (!Axis->IsActive())
-                continue;
-            const auto Result = Axis->Step(Axis == &Yaw ? View.Yaw : View.Pitch, Ease, Axis == &Yaw ? Input.DX : Input.DY);
-            if (Result == FSteerAxis::EResult::Blocked)
-                Ended = FEvent::Refuse(TEXT("view_blocked"), {}, TEXT("steer"));
-            else if (Result == FSteerAxis::EResult::Limited)
-                Ended = FEvent::Refuse(TEXT("view_limited"), {}, TEXT("steer"));
-        }
     }
 };
 }

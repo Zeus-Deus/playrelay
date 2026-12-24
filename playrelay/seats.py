@@ -2,12 +2,22 @@
 
 import secrets
 import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 from playrelay.client import RelayError
 from playrelay.managed import LIFECYCLE, ManagedPlayer
 from protocol.operations import valid_name
 
 LIMIT = 8
+UNUSED_S = 600  # At the limit, a seat without a game that nobody touched this long may be reclaimed.
+
+
+class _Seat:
+    def __init__(self, compose):
+        self.player = ManagedPlayer(compose=compose)
+        self.turn = threading.Lock()  # One start or stop at a time. Taken before the registry lock.
+        self.used = time.monotonic()
 
 
 class Seats:
@@ -16,7 +26,7 @@ class Seats:
     def __init__(self, *, compose=False):
         self._compose = compose
         self._lock = threading.Lock()
-        self._players: dict[str, ManagedPlayer] = {}
+        self._seats: dict[str, _Seat] = {}
         self._closed = False
         self._none = ManagedPlayer(compose=compose)  # Never started. Answers when there is no seat.
 
@@ -25,81 +35,137 @@ class Seats:
             raise RelayError("invalid_arguments", "seat: use the value returned by relay_start")
         if op == "start":
             return self._start(seat, args)
-        name, player = self._find(op, seat)
-        if name is None:
-            result = player.call(op, **args)
+        name, found = self._find(op, seat, controls="lease" in args)
+        if found is None:
+            result = self._none.call(op, **args)
             if op == "status" and (listed := self._list()):
                 result.update(seats=listed, next="Pass your own seat. Call relay_start for a new one.")
             return result
-        result = player.call(op, **args)
-        if op == "stop":
-            with self._lock:
-                if self._players.get(name) is player:
-                    del self._players[name]
-            player.close()
+        found.used = time.monotonic()
+        result = self._stop(name, found, args) if op == "stop" else found.player.call(op, **args)
         return {"seat": name, **result} if op in LIFECYCLE else result
 
-    def _find(self, op, seat):
+    def _find(self, op, seat, controls):
         with self._lock:
             if self._closed:
                 raise RelayError("disconnected")
-            players = dict(self._players)
-        if op == "sessions" or (seat is None and not players):
-            return None, self._none
-        if seat in players:
-            return seat, players[seat]
+            seats = dict(self._seats)
+        if op == "sessions" or (seat is None and not seats):
+            return None, None
+        if seat in seats:
+            return seat, seats[seat]
         if seat is not None:
             raise RelayError(
                 "unknown_seat", "That seat is closed. Call relay_start.", details={"seats": self._list()}
             )
-        # Another chat may own the only seat. Reading it is harmless, stopping it is not.
-        if len(players) == 1 and op != "stop":
-            return next(iter(players.items()))
+        # Another chat may own the only seat. Reading it is harmless. Playing or stopping it is not.
+        if len(seats) == 1 and op != "stop" and not controls:
+            return next(iter(seats.items()))
         if op == "status":
-            return None, self._none
+            return None, None
         raise RelayError(
             "seat_required",
             "Pass the seat relay_start gave you. Other chats have games here too.",
             details={"seats": self._list()},
         )
 
-    def _start(self, seat, args):
+    def _registered(self, name, seat):
+        with self._lock:
+            return self._seats.get(name) is seat
+
+    def _remove(self, name, seat):
+        with self._lock:
+            if self._seats.get(name) is seat:
+                del self._seats[name]
+
+    def _claim(self, name):
         with self._lock:
             if self._closed:
                 raise RelayError("disconnected")
-            name = seat or secrets.token_hex(3)
-            player = self._players.get(name)
-            if player is None:
-                if len(self._players) >= LIMIT:
-                    raise RelayError("seat_limit", "Stop a seat you no longer use with relay_stop.")
-                player = self._players[name] = ManagedPlayer(compose=self._compose)
+            if name is None:
+                name = secrets.token_hex(3)
+                while name in self._seats:
+                    name = secrets.token_hex(3)
+            if name not in self._seats:
+                if len(self._seats) >= LIMIT:
+                    return name, None
+                self._seats[name] = _Seat(self._compose)
+            return name, self._seats[name]
+
+    def _start(self, wanted, args):
+        while True:
+            name, seat = self._claim(wanted)
+            if seat is None:
+                if self._reclaim():
+                    continue
+                raise RelayError(
+                    "seat_limit",
+                    "Stop a seat you no longer use with relay_stop.",
+                    details={"seats": self._list()},
+                )
+            with seat.turn:
+                # A stop may have closed this seat while we waited for it.
+                if not self._registered(name, seat):
+                    continue
+                seat.used = time.monotonic()
+                try:
+                    return {"seat": name, **seat.player.call("start", **args)}
+                except BaseException:
+                    if not seat.player.running:
+                        self._remove(name, seat)
+                    raise
+
+    def _stop(self, name, seat, args):
+        with seat.turn:
+            if not self._registered(name, seat):
+                raise RelayError("unknown_seat", "That seat is closed. Call relay_start.")
+            result = seat.player.call("stop", **args)
+            self._remove(name, seat)
+            seat.player.close()
+            return result
+
+    def _reclaim(self):
+        """Close the longest unused seat that has no game. Never closes a running game."""
+        with self._lock:
+            seats = sorted(self._seats.items(), key=lambda item: item[1].used)
+        for name, seat in seats:
+            if time.monotonic() - seat.used < UNUSED_S:
+                return False
+            if self._row((name, seat))["game"] is not None or not seat.turn.acquire(blocking=False):
+                continue
+            try:
+                if self._registered(name, seat):
+                    self._remove(name, seat)
+                    seat.player.close()
+                    return True
+            finally:
+                seat.turn.release()
+        return False
+
+    @staticmethod
+    def _row(item):
+        name, seat = item
+        row = {"seat": name, "game": None, "unused_s": int(time.monotonic() - seat.used)}
         try:
-            return {"seat": name, **player.call("start", **args)}
-        except BaseException:
-            with self._lock:
-                if not player.running and self._players.get(name) is player:
-                    del self._players[name]
-            raise
+            game = seat.player.call("describe").get("game")
+            row["game"] = game if isinstance(game, str) else "unnamed"
+        except RelayError as exc:
+            if exc.code not in ("no_game", "not_running", "disconnected", "unavailable"):
+                row["game"] = "not responding"
+        return row
 
     def _list(self):
         with self._lock:
-            players = list(self._players.items())
-        rows = []
-        for name, player in players:
-            row = {"seat": name, "game": None}
-            try:
-                game = player.call("describe").get("game")
-                row["game"] = game if isinstance(game, str) else "unnamed"
-            except RelayError as exc:
-                if exc.code == "game_timeout":
-                    row["game"] = "not responding"
-            rows.append(row)
-        return rows
+            seats = list(self._seats.items())
+        if not seats:
+            return []
+        with ThreadPoolExecutor(len(seats)) as pool:  # Several hung games must not add up.
+            return list(pool.map(self._row, seats))
 
     def close(self):
         with self._lock:
             self._closed = True
-            players = [*self._players.values(), self._none]
-            self._players.clear()
+            players = [*(seat.player for seat in self._seats.values()), self._none]
+            self._seats.clear()
         for player in players:
             player.close()

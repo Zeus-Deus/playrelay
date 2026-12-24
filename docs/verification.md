@@ -2,6 +2,14 @@
 
 These are local results on Linux x86-64, not hosted CI results. Run the [build steps](running.md) first. Use a new private `RUN` directory for each batch. Run the native keyboard check in a private desktop, not against another person's active window.
 
+## Free look, a private seat per chat and the player's picture · 0.6.0
+
+- `tests/fixtures/unreal/steer.py` ran all eight cases on Unreal 5.9.0 with NullRHI: turning while walking, remembered places, walls, something overhead, following, ten frames a second, a limited camera and a scene that takes the controls. The largest turn is 3 degrees per tick. The older one-step control turned up to 45 degrees in one tick.
+- Private copies of three first-person games turned 90 and -45 degrees to within 0.1 degree. After takeover the view stood still, the player drifted at most 1.2 cm and the old lease was refused.
+- A model without instructions about the controls played one rendered game twice for a few minutes. With distances only it stood still for 72% of the time and never recognised the place. With `frame` and `see_ms` it followed a marked trail through a cave, and stood still for 52%. These are two single runs, not a benchmark. The remaining pauses mostly fall between moves. The second run used the build just before the final following fix.
+- `tests/test_seats.py` covers the private seats. No long session with several chats was measured.
+- Known limits: only the Unreal adapter has `steer`. Repeating short walks below something out of reach can circle until each walk's time is up. Scripts that walk one step at a time still stop between steps.
+
 ## One link for your other devices · 0.5.2
 
 - `python3 -B -m integration.tailnet --engine "$UE" --render --device "$SSH_ALIAS" --out "$RUN"` ran Signal Garden on Unreal 5.9.0 on one Linux computer and Chromium 159 on another, over Tailscale 1.106.6. The remote page showed about 15 pictures per second, took control and moved the player. A reload and a second page each returned the seat. Killing the browser with a key held stopped the player and returned the seat. Killing the station removed its Tailscale port, and the computer's other Tailscale mappings were unchanged.

@@ -8,7 +8,14 @@ import sys
 import tempfile
 import time
 import unittest
+from argparse import Namespace
+from contextlib import nullcontext, redirect_stderr
+from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
+
+from playrelay import gpu
+from playrelay.wire import RelayError
 
 
 @unittest.skipUnless(sys.platform == "linux", "Linux render admission")
@@ -18,7 +25,9 @@ class Admission(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.env = dict(os.environ, PLAYRELAY_GPU_DIR=tmp.name)
         self.root = Path(tmp.name)
-        self.cli = [sys.executable, "-EBs", "-m", "playrelay", "gpu"]
+        # These cases must not depend on how busy the machine running them is.
+        self.base = [sys.executable, "-EBs", "-m", "playrelay"]
+        self.cli = [*self.base, "gpu", "--min-free-ram-mib", "0"]
 
     def start(self, *args):
         child = subprocess.Popen(
@@ -90,22 +99,65 @@ class Admission(unittest.TestCase):
         other = self.start("--wait", "0", "--min-free-mib", "1")
         self.assertEqual(json.loads(self.line(other.stderr))["error"]["details"]["reason"], "settling")
 
+    def test_a_job_waits_until_another_gives_its_ram_back(self):
+        args = Namespace(slots=2, wait=30, min_free_mib=0, min_free_ram_mib=1000, memory_flag="")
+        notices = StringIO()
+        with (
+            patch.dict(os.environ, self.env),
+            patch.object(gpu, "_ram", side_effect=[(900, 4000), (999, 4000), (1000, 4000)]) as reads,
+            patch.object(gpu.time, "sleep"),
+            redirect_stderr(notices),
+            gpu.reserve(args),
+        ):
+            self.assertEqual(gpu.status()["running"], 1)
+        self.assertEqual(reads.call_count, 3)
+        self.assertEqual(json.loads(notices.getvalue().splitlines()[0])["reason"], "ram")
+
+    def test_ram_is_checked_without_being_asked(self):
+        def admit(free, total, settling=0, **options):
+            args = Namespace(slots=2, wait=0, min_free_mib=0, memory_flag="--min-free-mib", **options)
+            state = {"running": 0, "limit": None, "waiting": 1}
+            with (
+                patch.object(gpu, "_ram", return_value=(free, total)),
+                patch.object(gpu, "_locked", lambda _: nullcontext()),
+                patch.object(gpu, "_snapshot", return_value=(["w-x"], settling, state)),
+                patch.object(gpu.os, "rename"),
+                redirect_stderr(StringIO()),
+            ):
+                try:
+                    gpu._wait(0, "w-x", args, time.monotonic())
+                    return "started"
+                except RelayError as error:
+                    self.assertIn(f"{free} MiB of RAM is free", str(error))
+                    return error.details["ram_needed_mib"]
+
+        # A quarter of the computer, at most 16 GiB, and as much again for a launch still loading.
+        self.assertEqual(admit(9000, 64000), 16000)
+        self.assertEqual(admit(20000, 256000), "started")
+        self.assertEqual(admit(16000, 256000), 16384)
+        self.assertEqual(admit(20000, 64000, settling=1), 32000)
+        self.assertEqual(admit(9000, 32000), "started")
+        # Never demand more than half, or a small computer could not start a second game.
+        self.assertEqual(admit(8200, 16000, settling=3), "started")
+        self.assertEqual(admit(10, 64000, min_free_ram_mib=0), "started")
+        self.assertEqual(admit(900, 64000, min_free_ram_mib=1000), 1000)
+
     def test_session_discovery_reports_aggregate_queue_not_paths_or_argv(self):
         first = self.start("--slots", "1")
         self.assertEqual(self.line(first.stdout), "ready")
         second = self.start()
         self.assertEqual(json.loads(self.line(second.stderr))["position"], 1)
-        state = json.loads(subprocess.check_output([*self.cli[:-1], "sessions"], env=self.env))
+        state = json.loads(subprocess.check_output([*self.base, "sessions"], env=self.env))
         self.assertEqual(state.get("render_queue"), {"running": 1, "waiting": 1, "limit": 1})
 
     def test_bad_ticket_is_rejected_before_render_queue(self):
         first = self.start("--slots", "1")
         self.assertEqual(self.line(first.stdout), "ready")
         (self.root / "project.godot").write_text("config_version=5\n")
-        subprocess.check_output([*self.cli[:-1], "init", self.root], env=self.env)
+        subprocess.check_output([*self.base, "init", self.root], env=self.env)
         result = subprocess.run(
             [
-                *self.cli[:-1],
+                *self.base,
                 "run",
                 self.root,
                 "--window",
@@ -119,14 +171,19 @@ class Admission(unittest.TestCase):
         )
         self.assertEqual(json.loads(result.stderr)["error"]["code"], "invalid_ticket")
         invalid = subprocess.run(
-            [*self.cli[:-1], "run", self.root, "--render", "--gpu-wait", "0"],
+            [*self.base, "run", self.root, "--render", "--gpu-wait", "0"],
             env=self.env,
             capture_output=True,
         )
         self.assertEqual(json.loads(invalid.stderr)["error"]["code"], "unsupported")
 
     def test_invalid_budget_and_untrusted_runtime_are_rejected(self):
-        for opts in (["--slots", "0"], ["--wait", "-1"], ["--min-free-mib", "-1"]):
+        for opts in (
+            ["--slots", "0"],
+            ["--wait", "-1"],
+            ["--min-free-mib", "-1"],
+            ["--min-free-ram-mib", "-1"],
+        ):
             child = self.start(*opts)
             child.wait(timeout=3)
             self.assertEqual(json.loads(child.stderr.read())["error"]["code"], "invalid_arguments")

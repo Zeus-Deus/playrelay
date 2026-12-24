@@ -43,7 +43,13 @@ def options(parser, prefix=""):
         help="require this much free GPU memory on a single NVIDIA GPU; 0 disables"
         + (" (default: 4096 or half the card, whichever is less)" if prefix else " (default 0)"),
     )
-    parser.set_defaults(memory_flag=f"--{prefix}min-free-mib")
+    parser.add_argument(
+        f"--{prefix}min-free-ram-mib",
+        dest="min_free_ram_mib",
+        type=int,
+        help="require this much available RAM; 0 disables (default: a quarter of the RAM, at most 16384)",
+    )
+    parser.set_defaults(memory_flag=f"--{prefix}min-free-mib", ram_flag=f"--{prefix}min-free-ram-mib")
 
 
 def register(commands):
@@ -190,6 +196,18 @@ def _memory(timeout):
     return None
 
 
+def _ram():
+    """Available and total MiB. Available already counts caches the kernel can drop."""
+    fields = dict(line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines())
+    return tuple(int(fields[key].split()[0]) // 1024 for key in ("MemAvailable", "MemTotal"))
+
+
+def _ram_needed(floor, total, settling):
+    # A game still loading has not taken its RAM yet, so leave as much again for it. Never ask
+    # for more than half, or a small computer could not run a second game at all.
+    return min(min(16384, total // 4) * (1 + settling), total // 2) if floor is None else floor
+
+
 def _wait(directory, name, args, start):
     deadline = start + args.wait
     previous = None
@@ -198,6 +216,8 @@ def _wait(directory, name, args, start):
     # Unset means automatic: skip hosts that cannot be read, scale down for small cards.
     automatic = args.min_free_mib is None
     floor = args.min_free_mib or 0
+    # Launchers that call this module directly may predate the option.
+    ram_floor = getattr(args, "min_free_ram_mib", None)
     while True:
         with _locked(directory):
             queue, settling, state = _snapshot(directory)
@@ -208,10 +228,14 @@ def _wait(directory, name, args, start):
             now = time.monotonic()
             # A job still starting has not allocated yet. Leave room for it as well.
             needed = floor * (1 + settling) if automatic else floor
+            ram, ram_total = _ram()
+            ram_needed = _ram_needed(ram_floor, ram_total, settling)
             if position != 1:
                 reason = "fifo"
             elif state["running"] >= limit:
                 reason = "slots"
+            elif ram < ram_needed:
+                reason = "ram"
             elif floor and settling and not automatic:
                 reason = "settling"
             elif (floor or automatic) and free is None:
@@ -243,6 +267,8 @@ def _wait(directory, name, args, start):
             "limit": limit,
             "free_mib": free,
             "needed_mib": needed,
+            "ram_free_mib": ram,
+            "ram_needed_mib": ram_needed,
             "elapsed_s": int(now - start),
             "timeout_s": args.wait,
             "eta_s": None,
@@ -253,6 +279,11 @@ def _wait(directory, name, args, start):
                 message = (
                     f"No job started: {free} MiB of GPU memory is free and {needed} MiB is needed. "
                     f"Stop a game you no longer use, or lower {args.memory_flag}."
+                )
+            elif reason == "ram":
+                message = (
+                    f"No job started: {ram} MiB of RAM is free and {ram_needed} MiB is needed. Stop a game you "
+                    f"no longer use, or lower {getattr(args, 'ram_flag', '--min-free-ram-mib')}."
                 )
             elif reason == "settling":
                 message = (
@@ -290,7 +321,8 @@ class Slot:
 
 @contextmanager
 def reserve(args):
-    if not (1 <= args.slots <= 64 and 0 <= args.wait <= 86400 and 0 <= (args.min_free_mib or 0) <= 1048576):
+    floors = (args.min_free_mib or 0, getattr(args, "min_free_ram_mib", None) or 0)
+    if not (1 <= args.slots <= 64 and 0 <= args.wait <= 86400 and all(0 <= f <= 1048576 for f in floors)):
         raise RelayError(
             "invalid_arguments",
             "Use 1–64 slots, 0–86400 seconds and a nonnegative MiB floor up to 1048576.",

@@ -20,6 +20,10 @@ On a host with one NVIDIA GPU, a rendered `run` also waits until `nvidia-smi` re
 
 Coordination uses short directory locks and per-job files in the same private `XDG_RUNTIME_DIR` and PID namespace. If unset, the default is the user's Linux runtime directory, falling back to a private cache. To coordinate different runtime directories, set `PLAYRELAY_GPU_DIR` to the same existing local, absolute, owner-only directory in each launcher and status client. Separate hosts, users, PID namespaces and unwrapped commands don't coordinate. Keep a single directory per GPU pool. No daemon or project registry is needed.
 
+**RAM is checked too**, for both `run` and the `gpu` wrapper. The next job waits with reason `ram` until a quarter of the computer's RAM is available, at most 16 GiB. While an earlier launch is still starting it asks for that much again, but never for more than half. Change it with `--gpu-min-free-ram-mib N` (`gpu --min-free-ram-mib N`), or use `0` to turn it off. This prevents a new launch from making a shortage worse. It cannot stop a running game from growing.
+
+**Every launcher has to join.** A script that starts a game directly, for example with `docker run`, takes no turn and holds no slot. Start it with `playrelay gpu -- COMMAND`.
+
 ## Release a game nobody uses
 
 A running game keeps its GPU memory and RAM even when no one plays. By default PlayRelay never closes it for you. Choose a limit when you start one:

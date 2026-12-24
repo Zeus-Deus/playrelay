@@ -92,6 +92,12 @@ class Build(unittest.TestCase):
 
 
 class Memory(unittest.TestCase):
+    def setUp(self):
+        # Another program using this computer's RAM must not change these cases.
+        ram = patch("playrelay.gpu._ram", return_value=(64000, 64000))
+        ram.start()
+        self.addCleanup(ram.stop)
+
     def options(self, *argv, prefix="gpu-"):
         parser = argparse.ArgumentParser()
         gpu.options(parser, prefix)

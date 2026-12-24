@@ -92,7 +92,7 @@ for _name in dir(test_broker.BrokerTests):
 
 class Launcher(TestCase):
     def test_launcher_waits_for_a_hung_game(self):
-        from playrelay.projects.run import _connected, _wait
+        from playrelay.projects.run import _wait
 
         game, client = Mock(returncode=0), Mock()
         game.poll.side_effect = [None] * 40 + [0]
@@ -102,7 +102,39 @@ class Launcher(TestCase):
         self.assertGreater(client.call.call_count, 10)
         self.assertEqual(pause.call_count, client.call.call_count, "polled without pausing")
 
-        game.poll.side_effect = None
+    def test_a_slow_broker_does_not_end_a_healthy_game(self):
+        from playrelay.projects.run import _connected, _wait
+
+        view = {"tick": 1, "driver": "agent"}
+
+        def play(*replies, step=11):
+            game, client = Mock(returncode=0), Mock()
+            game.poll.side_effect = lambda: None if client.call.call_count < len(replies) else 0
+            client.call.side_effect = replies
+            with patch("time.sleep"), patch("time.monotonic", side_effect=range(0, 90000, step)):
+                _wait(game, client, Path("/"), False)
+            return client.call.call_count
+
+        slow = RelayError("timeout")
+        self.assertEqual(play(view, *[slow] * 20, view), 22)
+        # Each recovery starts a new allowance, and a detached game is still noticed afterwards.
+        self.assertEqual(play(*[slow] * 20, view, *[slow] * 20, view), 42)
+        with self.assertRaises(RelayError):
+            play(*[slow] * 60)
+        with self.assertRaises(RelayError):
+            play(slow, *[RelayError("no_game")] * 9)
+
+        game, client = Mock(), Mock()
+        game.poll.return_value = None
+        ready = {"engine": "e", "game": "g", "actions": []}
+        client.call.side_effect = [slow, ready, {"tick": 1}, slow, {"tick": 2}]
+        with patch("time.sleep"):
+            self.assertEqual(_connected(client, game, 60)["ticks"], 1)
+
+    def test_launcher_connects_through_a_hang(self):
+        from playrelay.projects.run import _connected
+
+        game, client = Mock(), Mock()
         game.poll.return_value = None
         ready = {"engine": "e", "game": "g", "actions": []}
         client.call.side_effect = [ready, {"tick": 1}, RelayError("game_timeout"), {"tick": 2}]

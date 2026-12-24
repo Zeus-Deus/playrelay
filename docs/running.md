@@ -125,7 +125,7 @@ playrelay call "$PLAYER" observe
 
 Check the player catalog, game state and driver before acting. A separate SDK client can instead launch `playrelay mcp "$PLAYER"` over stdio. This is a ticket client, **not** `manage`: it creates no broker, has no lifecycle tools and can disconnect without stopping the game. Use only one driver. Never fetch tickets by ID, scan temporary directories or switch roles. If ownership, ticket or compatibility is uncertain, ask the owner; an empty discovery list doesn't prove the game has stopped. Don't retry a mutation with an unknown outcome.
 
-**Game frozen?** A busy graphics card can hold a game for minutes. PlayRelay keeps its seat for up to five minutes and answers `game_timeout` meanwhile. Nothing new is sent, so old orders do not all run when it wakes; only letting go of controls is. Observe again before acting. After five minutes the game is detached.
+**Game frozen?** A busy graphics card can hold a game for minutes. PlayRelay keeps its seat for up to five minutes and answers `game_timeout` meanwhile. Nothing new is sent, so old orders do not all run when it wakes; only letting go of controls is. Observe again before acting. After five minutes the game is detached. `playrelay run` waits just as long for a broker that an overloaded computer has held up.
 
 **Finished or starting from idle?** Once the owner has confirmed the session can end, use its `relay_stop` and verify `running: false`. Reconnect just the PlayRelay MCP server when idle and recheck status. If the chat can't reconnect, [run `playrelay preview --spectator`](#keep-the-browser-open) from the updated installation for a new session and use its new ticket paths. Neither CLI route needs a gateway restart.
 

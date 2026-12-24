@@ -2,6 +2,7 @@
 
 import base64
 import json
+import math
 import os
 import signal
 import stat
@@ -25,6 +26,10 @@ from playrelay.projects.launch import plan, validate_mode
 from playrelay.projects.updates import recover, transition
 from playrelay.version import RELEASE
 from playrelay.wire import in_use
+
+# How long each failure may last before the game counts as lost. A starved computer holds up the
+# broker as well as the game. The broker itself decides when a hung game is gone.
+_PATIENCE_S = {"game_timeout": math.inf, "timeout": 300, "no_game": 5, "busy": 5, "disconnected": 5}
 
 
 @contextmanager
@@ -112,7 +117,7 @@ def _connected(client, game, timeout):
                     "adapter_release": description.get("adapter_release"),
                 }
         except RelayError as exc:
-            if exc.code != "game_timeout" and (exc.code != "no_game" or start is not None):
+            if exc.code not in ("game_timeout", "timeout") and (exc.code != "no_game" or start is not None):
                 raise
         except (KeyError, TypeError):
             raise RelayError(
@@ -218,7 +223,7 @@ def _wait(game, client, ticket, stdio, *, viewer=None, idle=0):
                 ticket.with_name("player.json"),
             ]
             server = stack.enter_context(_child(command, Path(__file__).resolve().parents[2], stdio=True))
-        missing_since = None
+        failing = None
         while game.poll() is None:
             if server and server.poll() is not None:
                 if server.returncode:
@@ -229,7 +234,7 @@ def _wait(game, client, ticket, stdio, *, viewer=None, idle=0):
             try:
                 if in_use(client.call("observe")):
                     used = time.monotonic()
-                missing_since = None
+                failing = None
                 if idle and time.monotonic() - used >= idle:
                     with suppress(RelayError):
                         unused = viewer.call("presence")["idle_s"]
@@ -248,15 +253,11 @@ def _wait(game, client, ticket, stdio, *, viewer=None, idle=0):
                             return
                     raise RelayError("disconnected", "Game or broker disconnected.") from exc
                 # Travel or a new possession can replace the adapter without replacing the game.
-                # A hung game is still attached. The broker detaches it if it never comes back.
                 now = time.monotonic()
-                if exc.code == "game_timeout":
-                    missing_since = None
-                elif missing_since is None:
-                    missing_since = now
-                if exc.code != "game_timeout" and (
-                    exc.code not in ("no_game", "busy", "disconnected") or now - missing_since >= 5
-                ):
+                patience = _PATIENCE_S.get(exc.code, 0)
+                if failing is None or failing[0] != patience:
+                    failing = (patience, now)
+                if now - failing[1] >= patience:
                     raise RelayError("disconnected", "Game or broker disconnected.") from exc
             time.sleep(0.4)
         if game.returncode != 0:

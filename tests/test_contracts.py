@@ -246,6 +246,18 @@ class Field(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report["reason"], "target_used")
         self.assertEqual(self.moves, [("sail", "bay"), ("approach", "camera"), ("photograph", "camera")])
 
+    async def test_pursuit_prefers_an_offered_route_to_a_memory(self):
+        self.view["recalled"] = [dict(id="camera")]
+        await self.pursue(route_action="sail")
+        await self.wait_for(1)
+        self.assertEqual(self.moves, [("sail", "bay")])
+
+    async def test_pursuit_walks_back_to_a_memory_when_nothing_else_is_offered(self):
+        self.view["recalled"] = [dict(id="camera")]
+        await self.pursue()
+        await self.wait_for(1)
+        self.assertEqual(self.moves, [("approach", "camera")])
+
     async def test_pursuit_will_not_replay_a_route_or_claim_unreached_success(self):
         await self.pursue(route_action="sail")
         await self.wait_for(1)

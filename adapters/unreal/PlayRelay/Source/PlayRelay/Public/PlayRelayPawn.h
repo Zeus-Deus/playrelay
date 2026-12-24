@@ -113,6 +113,7 @@ private:
     FEvent Move(uint8 Buttons);
     void StopMotion(bool bBrake = true);
     bool Recalled(const FPawnTarget& Target) const;
+    bool LooksEmpty(const FVector& Place) const;
     void AdvanceLook();
     FEvent FirstPerson(const FString& Name, const FString& Choice);
     bool Turn(double Yaw, double Pitch, bool bLevel = false);

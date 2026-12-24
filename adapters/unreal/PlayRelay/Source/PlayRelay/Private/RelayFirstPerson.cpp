@@ -214,6 +214,19 @@ void FPawnWorld::DescribeDirection(FObject Entity, const FVector& Location) cons
     Entity->SetNumberField(TEXT("elevation"), Relative.Pitch);
 }
 
+bool FPawnWorld::LooksEmpty(const FVector& Place) const
+{
+    // Near the middle of the view with nothing in between: the player can see that it is gone.
+    FVector Eye;
+    FRotator View;
+    const auto* PC = Cast<APlayerController>(Pawn->GetController());
+    if (!IsValid(PC))
+        return false;
+    PC->GetPlayerViewPoint(Eye, View);
+    FHitResult Hit;
+    return FVector::DotProduct((Place - Eye).GetSafeNormal(), View.Vector()) > .94 && !VisibleHit(*Pawn.Get(), Place, Hit);
+}
+
 void FPawnWorld::DescribeView(FObject Data, FObject Self) const
 {
     auto* PC = Cast<APlayerController>(Pawn->GetController());

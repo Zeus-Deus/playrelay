@@ -93,16 +93,25 @@ FObject FPawnWorld::Observe() const
                     Seen.Add(Target.Id, {Target.Actor, Target.Actor->GetActorLocation()});
             // From memory only. Checking now would tell the player what happens out of view.
             TArray<TSharedPtr<FJsonValue>> Behind;
-            for (const auto& Sighting : Seen)
+            for (auto Sighting = Seen.CreateIterator(); Sighting; ++Sighting)
             {
-                if (InView.Contains(Sighting.Key))
+                const FVector Place = Sighting->Value.Place;
+                if (InView.Contains(Sighting->Key))
                     continue;
-                auto Memory = Position(Sighting.Value.Place);
-                Memory->SetStringField(TEXT("id"), Sighting.Key);
-                Memory->SetNumberField(TEXT("distance"), FVector::Distance(Origin, Sighting.Value.Place));
-                DescribeDirection(Memory, Sighting.Value.Place);
+                if (LooksEmpty(Place))
+                {
+                    Sighting.RemoveCurrent();
+                    continue;
+                }
+                auto Memory = Position(Place);
+                Memory->SetStringField(TEXT("id"), Sighting->Key);
+                Memory->SetNumberField(TEXT("distance"), FVector::Distance(Origin, Place));
+                DescribeDirection(Memory, Place);
                 Behind.Add(MakeShared<FJsonValueObject>(Memory));
             }
+            Behind.Sort([](const TSharedPtr<FJsonValue>& A, const TSharedPtr<FJsonValue>& B)
+                { return A->AsObject()->GetNumberField(TEXT("distance")) < B->AsObject()->GetNumberField(TEXT("distance")); });
+            Behind.SetNum(FMath::Min(Behind.Num(), 16));
             Data->SetArrayField(TEXT("recalled"), MoveTemp(Behind));
         }
         if (Offers)

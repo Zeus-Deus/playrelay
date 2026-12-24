@@ -235,7 +235,7 @@ class _Plan:
                 self.finish("done", "target_reached")
                 return
             action, target, reason = options["use"], goal, "use"
-        elif goal in visible or (goal not in entities and goal in contracts.recalled(view)):
+        elif goal in visible:
             action, target, reason = "approach", goal, "destination"
         else:
             routes = contracts.offered(view, "routes") if "route_action" in options else {}
@@ -258,10 +258,13 @@ class _Plan:
                     choices.append(
                         (item.get("toward") != goal, _distance(view.get("self", {}), item), kind, key)
                     )
-            if not choices:
+            if choices:
+                _, _, reason, target = min(choices)
+                action = options["route_action"] if reason == "route" else "approach"
+            elif goal not in entities and goal in contracts.recalled(view):
+                action, target, reason = "approach", goal, "destination"
+            else:
                 raise RelayError("no_path")
-            _, _, reason, target = min(choices)
-            action = options["route_action"] if reason == "route" else "approach"
         if self.completed >= options["limit"]:
             raise RelayError("decision_limit")
         self.steps.append(

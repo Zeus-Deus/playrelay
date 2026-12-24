@@ -73,6 +73,7 @@ def steady(game):
         ):
             hand.steer(ticks=120, **wish)
             time.sleep(0.6)
+        time.sleep(0.8)  # Let the last turn finish: a turn may outlive its wish.
         # The client goes quiet. The game lets go at the promised tick.
         last = hand.steer(ticks=30, move="forward")
         end = hand.ending(last)
@@ -122,11 +123,24 @@ def recall(game):
     end = hand.ending(hand.steer(ticks=300, face="gem"))
     seen = {e["id"]: e for e in hand.client.call("observe")["entities"]}
     require(end["reason"] == "done" and abs(seen["gem"]["bearing"]) < 4, (end, seen))
-    hand.ending(hand.steer(ticks=200, turn=170, pitch=0))
+    # The gate was in view at the start. From here something hides it: look there once, then say so.
+    end = hand.ending(hand.steer(ticks=400, face="gate"))
+    require(end["reason"] == "lost", end)
+    hand.ending(hand.steer(ticks=300, face="gem"))
+    hand.client.call("act", lease=hand.lease, action="interact", target="gem")
+    time.sleep(0.2)
+    view = hand.client.call("observe")
+    require("gem" not in {e["id"] for e in view["entities"] + view["recalled"]}, view)
     plan = hand.client.call("pursue", lease=hand.lease, target="behind", use="interact", limit=3)
     done = hand.client.call("progress", id=plan["id"], timeout_ms=20000)
     require(done["reason"] == "target_used", done)
-    return {"stopped_in_front": True, "looked_back": True, "returned_to": "behind"}
+    return {
+        "stopped_in_front": True,
+        "looked_back": True,
+        "hidden_is_lost": True,
+        "taken_is_forgotten": True,
+        "returned_to": "behind",
+    }
 
 
 def slow(game):

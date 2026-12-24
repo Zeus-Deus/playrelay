@@ -203,15 +203,18 @@ class FSteer
     int32 Missing = 0;
     int32 Grace = 0;
     uint64 Frame = 0;
+    bool bSeen = false; // The faced target was in view after the last turn ended.
 
     static constexpr int32 Refresh = 6, Patience = 5, Finish = 120;
 
     // In view, or remembered from this seat.
-    static const FJsonObject* Find(const FJsonObject& Snapshot, const FString& Id)
+    static const FJsonObject* Find(const FJsonObject& Snapshot, const FString& Id, bool bMemory = true)
     {
         for (const TCHAR* Field : {TEXT("entities"), TEXT("recalled")})
         {
             const TArray<TSharedPtr<FJsonValue>>* Items;
+            if (!bMemory && Field[0] == TEXT('r'))
+                break;
             if (!Snapshot.TryGetArrayField(Field, Items))
                 continue;
             for (const auto& Item : *Items)
@@ -232,7 +235,7 @@ class FSteer
         return Entity && Entity->TryGetBoolField(TEXT("in_range"), bNear) && bNear;
     }
 
-    // False when the target is not in view or the game reports no direction to it.
+    // False when the target is not in view, or the player looks at its remembered place and does not see it.
     bool Track(const FJsonObject& Snapshot, const FView& View, double Slack, bool bNewWish)
     {
         const FJsonObject* Entity = Find(Snapshot, Face);
@@ -244,7 +247,7 @@ class FSteer
         if (Entity->TryGetNumberField(TEXT("elevation"), Elevation) &&
             (Pitch.IsActive() || FMath::Abs(Elevation) > Slack))
             Pitch.Aim(View.Pitch, FMath::Clamp(View.Pitch + Elevation, -80., 80.), bNewWish);
-        return true;
+        return Yaw.IsActive() || Pitch.IsActive() || Find(Snapshot, Face, false);
     }
 
     void Turn(const FView& View, bool bNewFrame, const FEase& Ease, FHumanInput& Input)
@@ -338,7 +341,7 @@ public:
             Move = Ways[Way];
         Left = Ticks;
         Grace = Finish;
-        LookIn = Refresh;
+        LookIn = 0; // Check on the next step, so nobody walks into what he already stands at.
         return {};
     }
 
@@ -376,6 +379,7 @@ public:
             if (bCheck)
             {
                 LookIn = Refresh;
+                bSeen = !Face.IsEmpty() && Find(*Snapshot, Face, false);
                 if (!Face.IsEmpty())
                     Missing = View.bValid && Track(*Snapshot, View, 3, false) ? 0 : Missing + 1;
                 if (Missing >= Patience)
@@ -390,11 +394,15 @@ public:
         Turn(View, bNewFrame, Ease, Input);
         const uint8 Buttons = Move;
         const bool bTurning = Yaw.IsActive() || Pitch.IsActive();
-        const bool bSettled = !Move && !bTurning && !Missing;
+        bSeen &= !bTurning;
+        const bool bUnsure = !Face.IsEmpty() && !bSeen;
+        const bool bSettled = !Move && !bTurning && !bUnsure;
         --Left;
         if (Left <= 0 && bTurning && Grace-- > 0)
         {
             // The body stops on time. The head may finish its turn, but no longer follows a target.
+            if (Trouble.IsEmpty() && (Move || !Face.IsEmpty()))
+                Trouble = TEXT("time");
             Face.Reset();
             Missing = 0;
             Move = 0;
@@ -403,7 +411,7 @@ public:
         if (Left <= 0 || bSettled)
         {
             Left = 1; // End() reports a wish that is still running.
-            Ended = End(bTurning || Missing ? TEXT("time") : TEXT("done"));
+            Ended = End(bTurning || bUnsure ? TEXT("time") : TEXT("done"));
         }
         return Buttons;
     }

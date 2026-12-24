@@ -38,7 +38,7 @@ class UnrealCacheTest(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def installed(self, program=SERVER):
+    def installed(self, program=SERVER, encoding="utf-8", **extra):
         with socket.create_server(("127.0.0.1", 0)) as probe:
             port = probe.getsockname()[1]
         self.install.mkdir(parents=True)
@@ -48,8 +48,9 @@ class UnrealCacheTest(unittest.TestCase):
         context = {
             "Executable": str(server),
             "CommandlineArguments": f'--port {port} --data-dir "{self.home}/My Data" --quiet',
+            **extra,
         }
-        (self.install / "zenserver.runcontext").write_text(json.dumps(context))
+        (self.install / "zenserver.runcontext").write_text(json.dumps(context), encoding)
         return port
 
     def test_a_computer_with_ipv6_is_left_alone(self):
@@ -64,6 +65,16 @@ class UnrealCacheTest(unittest.TestCase):
         started = (self.install / "started").read_text().splitlines()
         self.assertIn(f"{self.home}/My Data", started)
         self.assertEqual(started[-2:], ["--owner-pid", "4321"])
+
+    def test_a_server_without_owners_does_not_get_one(self):
+        # Unreal writes UTF-16 when a path needs it.
+        port = self.installed(encoding="utf-16", LimitProcessLifetime=False)
+        self.assertEqual(unreal_cache.flags(4321), [f"-NoZenAutoLaunch=127.0.0.1:{port}"])
+        self.assertNotIn("--owner-pid", (self.install / "started").read_text())
+
+    def test_another_cache_setup_can_be_kept(self):
+        with patch.dict("os.environ", PLAYRELAY_UNREAL_CACHE="unchanged"):
+            self.assertEqual(unreal_cache.flags(1), [])
 
     def test_a_missing_or_broken_cache_never_stops_the_game(self):
         memory = ["-DDC-ForceMemoryCache"]

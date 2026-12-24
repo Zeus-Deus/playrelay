@@ -107,6 +107,7 @@ public:
         PendingAux = 0;
         Human = {};
         Steer.Stop();
+        Steer.Forget();
     }
 
     void Handoff(EDriver Next)
@@ -392,7 +393,10 @@ public:
                 Event = Mechanics.Invoke(World, Action, Target);
                 // An action that takes time takes the controls. A shot or a door does not interrupt walking.
                 if (Event.Kind == TEXT("started"))
+                {
                     Events.Append(Tick, Steer.End(TEXT("replaced")));
+                    Steer.Forget();
+                }
             }
             Events.Append(Tick, Event);
             if (Lab)

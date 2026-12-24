@@ -6,6 +6,7 @@ gone. Some VPNs switch IPv6 off, even inside the computer. The same server also 
 
 import http.client
 import json
+import os
 import shlex
 import socket
 import subprocess
@@ -37,18 +38,21 @@ def _ready(port):
 
 
 def flags(owner, patience=30):
-    """Extra switches for one game. The server stays up at least as long as process `owner`."""
-    if _has_ipv6():
+    """Extra switches for one game. A server that stops with its users stays up for process `owner`."""
+    if _has_ipv6() or os.environ.get("PLAYRELAY_UNREAL_CACHE") == "unchanged":
         return []
     install = Path.home() / ".config/Epic/UnrealEngine/Common/Zen/Install"
     try:
         # Unreal's own record of how it starts the server. Another command would mean another cache.
-        context = json.loads((install / "zenserver.runcontext").read_text("utf-8-sig"))
+        context = json.loads((install / "zenserver.runcontext").read_bytes())
         arguments = shlex.split(context["CommandlineArguments"])
         port = int(arguments[arguments.index("--port") + 1])
+        # A server without owners stays up for good. Giving it one would end it with this game.
+        if context.get("LimitProcessLifetime", True):
+            arguments += ["--owner-pid", str(owner)]
         # With a server already running, this only adds the owner to it and exits.
         subprocess.Popen(
-            [install / "zenserver", *arguments, "--owner-pid", str(owner)],
+            [context["Executable"], *arguments],
             cwd=install,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,

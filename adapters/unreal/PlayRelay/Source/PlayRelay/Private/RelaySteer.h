@@ -371,6 +371,9 @@ public:
         bHold = bRemembered = false;
     }
 
+    // Something else moved the player. What comes next is another walk.
+    void Forget() { Closest.Reset(); }
+
     // One closing event per wish. Empty when nothing was running.
     FEvent End(const TCHAR* Outcome)
     {

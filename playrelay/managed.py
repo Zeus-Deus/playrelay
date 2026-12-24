@@ -49,7 +49,16 @@ _BASE = Path(__file__).absolute().parents[1]
 _SOURCES = (
     *(
         _BASE / "playrelay" / f"{name}.py"
-        for name in (*BROKER_MODULES, "managed", "mcp_server", "sessions", "gpu", "tailnet", "child")
+        for name in (
+            *BROKER_MODULES,
+            "managed",
+            "seats",
+            "mcp_server",
+            "sessions",
+            "gpu",
+            "tailnet",
+            "child",
+        )
     ),
     *(_BASE / "protocol" / f"{name}.py" for name in PROTOCOL_MODULES),
     Path(viewer.__file__),
@@ -106,8 +115,7 @@ def _reload_required():
 
 LIFECYCLE = {
     "sessions": _tool(
-        "List live local managed brokers and resource use. This process controls only its own seat; "
-        "chats sharing a process share that seat. Use status to identify this owner.",
+        "List live local managed brokers and resource use. Use status to list the seats of this process.",
         True,
     ),
     "status": _tool(
@@ -116,7 +124,8 @@ LIFECYCLE = {
         True,
     ),
     "start": _tool(
-        "Start here to play-test a change as a player. Starts or reuses this player's private broker. For a trusted, initialized project, a coding agent "
+        "Start here to play-test a change as a player. Opens your own private seat and returns its name: pass seat to "
+        "every later relay call, because other chats play their own games here. Pass seat to start to reuse yours. For a trusted, initialized project, a coding agent "
         "can launch with this installation's CLI; use the cli field from relay_status rather than an unrelated "
         "playrelay on PATH, then run `run PROJECT --ticket PATH`. Managed adapters sync on launch. "
         "Use the returned adapter_ticket path without reading it. After the game is attached, a browser link "
@@ -128,7 +137,7 @@ LIFECYCLE = {
         "Only when explicitly requested, backend=compose starts the bundled Docker Compose broker instead."
     ),
     "stop": _tool(
-        "Call when play-testing is finished, so an unused game does not keep holding memory. Disconnects "
+        "Call with your seat when play-testing is finished, so an unused game does not keep holding memory. Disconnects "
         "the game and retires this server's broker and tickets. The game may exit on disconnect."
     ),
 }
@@ -443,6 +452,10 @@ class ManagedPlayer:
                 raise RelayError("not_running", "Call relay_start first, then connect a development game.")
         # Never hold the lifecycle lock across a game wait. Never retry against a new generation.
         return client.call(op, **args)
+
+    @property
+    def running(self):
+        return self._process is not None
 
     def close(self):
         if os.getpid() != self._owner["owner_pid"]:

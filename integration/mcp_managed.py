@@ -29,12 +29,17 @@ async def connect(*flags):
 
 
 async def call(session, op, *, error=None, **args):
+    # Like any client, remember the seat this session opened. Only stop needs it while there is one.
+    if op == "stop" and "seat" not in args and hasattr(session, "relay_seat"):
+        args["seat"] = session.relay_seat
     reply = await session.call_tool("relay_" + op, args)
     value = reply.structuredContent
     if not isinstance(value, dict) or json.loads(reply.content[0].text) != value:
         raise AssertionError(f"Invalid response for {op}")
     if bool(reply.isError) != bool(error) or (error and value["code"] != error):
         raise AssertionError(f"{op}: expected {error}, received {value.get('code')}")
+    if op == "start" and "seat" in value:
+        session.relay_seat = value["seat"]
     return value
 
 
@@ -50,8 +55,17 @@ async def lifecycle(*flags):
         if before["running"] or before["backend"] != ("compose" if flags else "native"):
             raise AssertionError("discovery must not start a broker")
         first, second = await asyncio.gather(call(session, "start"), call(session, "start"))
-        if first != second or not first["running"] or first["attached"]:
-            raise AssertionError("concurrent start did not converge")
+        if first["seat"] == second["seat"] or first["adapter_ticket"] == second["adapter_ticket"]:
+            raise AssertionError("two chats were given one seat")
+        if not first["running"] or first["attached"]:
+            raise AssertionError("a new seat must run without a game")
+        await call(session, "observe", error="seat_required")
+        if (await call(session, "stop", seat=second["seat"]))["running"]:
+            raise AssertionError("stop left a broker")
+        if not (await call(session, "status", seat=first["seat"]))["running"]:
+            raise AssertionError("one chat stopped another chat's seat")
+        if await call(session, "start", seat=first["seat"]) != first:
+            raise AssertionError("a named seat was not reused")
         ticket = Path(first["adapter_ticket"])
         if flags:
             project = ticket.parent.parent.name
@@ -77,6 +91,7 @@ async def lifecycle(*flags):
         if not ticket.is_absolute() or not ticket.is_file() or (ticket.parent / "developer.json").exists():
             raise AssertionError("invalid or privileged session")
         if set(first) != {
+            "seat",
             "framework",
             "build",
             "next",
@@ -95,9 +110,11 @@ async def lifecycle(*flags):
         await call(session, "stop", error="invalid_arguments", force=True)
         if not ticket.exists():
             raise AssertionError("invalid stop took effect")
-        for _ in range(2):
-            if await call(session, "stop") != before or ticket.parent.exists():
-                raise AssertionError("stop leaked session")
+        if (await call(session, "stop", seat=first["seat"]))["running"] or ticket.parent.exists():
+            raise AssertionError("stop leaked session")
+        await call(session, "stop", seat=first["seat"], error="unknown_seat")
+        if await call(session, "status") != before:
+            raise AssertionError("a closed seat is still listed")
         if flags and containers(project):
             raise AssertionError("Compose container survived stop")
         last = Path((await call(session, "start"))["adapter_ticket"])

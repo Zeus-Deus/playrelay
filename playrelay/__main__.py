@@ -283,11 +283,11 @@ def main(argv=None) -> int:
             asyncio.run(_run_broker(args.session, args.lab, args.parent, args.idle_detach))
             return 0
         if args.command == "manage":
-            from playrelay.managed import ManagedPlayer
+            from playrelay.seats import Seats
 
             if args.expect_version is not None and args.expect_version != RELEASE:
                 raise RelayError("host_stale", "Reload the PlayRelay MCP connection after updating.")
-            client = ManagedPlayer(compose=args.compose)
+            client = Seats(compose=args.compose)
         else:
             if args.command == "view" and args.ticket.name == "adapter.json":
                 raise RelayError(

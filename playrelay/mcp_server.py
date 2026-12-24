@@ -10,7 +10,8 @@ from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 
 from playrelay.client import Client, RelayError
-from playrelay.managed import LIFECYCLE, ManagedPlayer, valid_options
+from playrelay.managed import LIFECYCLE, valid_options
+from playrelay.seats import LIMIT, Seats
 from playrelay.version import RELEASE
 from protocol.operations import denial, explain, tools_for
 
@@ -20,8 +21,10 @@ _GUIDE = (
     "is not a play-test."
 )
 
+_SEAT = {"type": "string", "maxLength": 64, "description": "Your seat, from relay_start."}
 
-def serve(client: Client | ManagedPlayer) -> None:
+
+def serve(client: Client | Seats) -> None:
     """Run until the MCP host closes stdin."""
     role = client.role
     if role == "human":
@@ -29,10 +32,18 @@ def serve(client: Client | ManagedPlayer) -> None:
 
     server = Server("PlayRelay", version=RELEASE, instructions=_GUIDE if role == "player" else None)
     catalog = {"relay_" + op: spec for op, spec in tools_for(role).items()}
-    if isinstance(client, ManagedPlayer):
+    seated = isinstance(client, Seats)
+    if seated:
         catalog.update({"relay_" + op: {"name": op, **spec} for op, spec in LIFECYCLE.items()})
-    waits = BoundedSemaphore(4)
-    controls = BoundedSemaphore(4)
+        for name, spec in catalog.items():
+            if name != "relay_sessions":
+                schema = spec["inputSchema"]
+                properties = {**schema["properties"], "seat": _SEAT}
+                catalog[name] = {**spec, "inputSchema": {**schema, "properties": properties}}
+    # One chat's long waits must not make another chat's game look busy.
+    room = 4 * LIMIT if seated else 4
+    waits = BoundedSemaphore(room)
+    controls = BoundedSemaphore(room)
 
     async def dispatch(op: str, arguments: dict) -> dict:
         # Cancellation stops delivery, not a blocking socket call. The worker owns
@@ -84,13 +95,17 @@ def serve(client: Client | ManagedPlayer) -> None:
         if name not in catalog:
             return refusal(RelayError("forbidden", "Tool not available"))
         op = catalog[name]["name"]
+        seat = {}
+        if seated and op != "sessions" and "seat" in arguments:
+            arguments = dict(arguments)
+            seat["seat"] = arguments.pop("seat")
         if op in LIFECYCLE and not valid_options(op, arguments):
             allowed = "only backend: native or compose" if op == "start" else "no arguments"
             return refusal(RelayError("invalid_arguments", f"{name} takes {allowed}"))
         if op not in LIFECYCLE and (code := denial(role, op, arguments)):
             return refusal(RelayError(code, explain(op, arguments)))
         try:
-            return await dispatch(op, arguments)
+            return await dispatch(op, {**arguments, **seat})
         except RelayError as exc:
             return refusal(exc)
         except Exception:

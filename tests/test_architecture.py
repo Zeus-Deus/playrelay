@@ -22,7 +22,8 @@ ALLOW = {
     "viewer": {"protocol", "client", "viewer", "tailnet"},
     "managed": {"client", "protocol", "sessions", "version", "viewer"},
     "web": {"protocol", "wire"},
-    "mcp_server": {"protocol", "client", "managed", "version"},
+    "seats": {"client", "managed", "protocol"},
+    "mcp_server": {"seats", "protocol", "client", "managed", "version"},
     "host": {"client", "version", "managed", "protocol", "viewer"},
     "diagnostics": {"client", "wire", "protocol"},
     "projects": {
@@ -38,6 +39,7 @@ ALLOW = {
         "diagnostics",
     },
     "__main__": {
+        "seats",
         "web",
         "tailnet",
         "gpu",

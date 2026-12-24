@@ -57,7 +57,7 @@ playrelay init ./MyGame            # install the development binding
 playrelay run ./MyGame --check     # build, connect, check live ticks and exit
 ```
 
-To play through Hermes, call `relay_start`, then run `playrelay run ./MyGame --ticket "$TICKET"` with the returned `adapter_ticket` path. Keep the command running. Ask the agent:
+To play through Hermes, call `relay_start`, then run `playrelay run ./MyGame --ticket "$TICKET"` with the returned `adapter_ticket` path. Keep the command running. Each start opens a private seat, so several chats can play different games at once. Ask the agent:
 
 > Explore what you can reach. Queue a short route and plan the next leg while moving. Check what changed after each interaction. Stop if I take over, and report any place you got stuck.
 

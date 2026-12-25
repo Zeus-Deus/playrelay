@@ -1,0 +1,130 @@
+"""Record what a player sees as a normal, small video."""
+
+import base64
+import json
+import shutil
+import subprocess
+import time
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from playrelay import record
+from playrelay.wire import RelayError
+
+
+def pictures(size, count=8):
+    raw = subprocess.check_output(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"testsrc=size={size}:rate=10"]
+        + ["-frames:v", str(count), "-f", "image2pipe", "-c:v", "mjpeg", "-"]
+    )
+    return [b"\xff\xd8" + part for part in raw.split(b"\xff\xd8")[1:]]
+
+
+class Game:
+    """Answers `frame` like a broker, and can lose its picture or leave."""
+
+    def __init__(self, images):
+        self.images, self.number, self.error = images, 0, None
+
+    def call(self, op):
+        assert op == "frame"
+        if self.error:
+            raise RelayError(self.error)
+        self.number += 1
+        image = self.images[self.number % len(self.images)]
+        return {"number": self.number, "jpeg": base64.b64encode(image).decode()}
+
+
+@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "ffmpeg")
+class Recording(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "clip.mp4"
+
+    def begin(self, game, **options):
+        clip = record.Recording(game.call, str(self.path), **options)
+        self.addCleanup(clip.stop)
+        return clip
+
+    def probe(self):
+        fields = "stream=width,height,pix_fmt:format=duration"
+        raw = subprocess.check_output(
+            ["ffprobe", "-v", "error", "-show_entries", fields, "-of", "json", self.path]
+        )
+        value = json.loads(raw)
+        return value["streams"][0], float(value["format"]["duration"])
+
+    def test_ends_by_itself_and_keeps_real_time(self):
+        clip = self.begin(Game(pictures("321x181")), seconds=2)
+        self.assertTrue(clip.facts()["recording"])
+        clip.wait(10)
+        facts = clip.facts()
+        self.assertFalse(facts["recording"])
+        self.assertEqual(facts["bytes"], self.path.stat().st_size)
+        stream, duration = self.probe()
+        self.assertAlmostEqual(duration, 2, delta=0.3)
+        self.assertEqual((stream["width"], stream["height"]), (322, 182))
+        self.assertEqual(stream["pix_fmt"], "yuv420p")
+
+    def test_stop_finishes_a_playable_file(self):
+        clip = self.begin(Game(pictures("320x180")), seconds=60)
+        time.sleep(1)
+        self.assertFalse(clip.stop()["recording"])
+        self.assertAlmostEqual(self.probe()[1], 1, delta=0.4)
+
+    def test_survives_a_lost_picture_and_a_new_picture_size(self):
+        game = Game(pictures("640x360"))
+        clip = self.begin(game, seconds=60)
+        time.sleep(0.5)
+        game.error = "not_ready"
+        time.sleep(0.5)
+        game.images, game.error = pictures("320x180"), None
+        time.sleep(0.5)
+        self.assertNotIn("error", clip.stop())
+        stream, duration = self.probe()
+        self.assertEqual(stream["width"], 640)
+        self.assertAlmostEqual(duration, 1.5, delta=0.5)
+
+    def test_keeps_the_clip_when_the_game_leaves(self):
+        game = Game(pictures("320x180"))
+        clip = self.begin(game, seconds=60)
+        time.sleep(0.5)
+        game.error = "no_game"
+        clip.wait(5)
+        self.assertEqual(clip.facts()["ended"], "no_game")
+        self.assertGreater(self.probe()[1], 0.2)
+
+    def test_refuses_without_a_picture_and_leaves_no_file(self):
+        game = Game([])
+        game.error = "not_ready"
+        with self.assertRaises(RelayError) as error:
+            self.begin(game, seconds=5)
+        self.assertEqual(error.exception.code, "not_ready")
+        self.assertFalse(self.path.exists())
+
+    def test_never_overwrites_and_wants_a_clear_path(self):
+        game = Game(pictures("320x180"))
+        self.path.write_text("mine")
+        with self.assertRaises(RelayError) as error:
+            self.begin(game, seconds=5)
+        self.assertEqual(error.exception.code, "file_exists")
+        self.assertEqual(self.path.read_text(), "mine")
+        for path in (
+            "clip.mp4",
+            str(self.path.parent / "missing" / "clip.mp4"),
+            str(self.path.parent / "clip"),
+        ):
+            with self.subTest(path=path), self.assertRaises(RelayError) as error:
+                record.Recording(game.call, path, seconds=5)
+            self.assertEqual(error.exception.code, "invalid_arguments")
+
+
+class WithoutEncoder(unittest.TestCase):
+    def test_says_what_to_install(self):
+        with TemporaryDirectory() as tmp, patch.object(record.shutil, "which", return_value=None):
+            with self.assertRaises(RelayError) as error:
+                record.Recording(Game([b""]).call, f"{tmp}/clip.mp4", seconds=5)
+        self.assertEqual(error.exception.code, "missing_ffmpeg")

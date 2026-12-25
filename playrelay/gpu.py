@@ -181,7 +181,7 @@ def _snapshot(directory, *, reap=True):
 
 
 def _memory(timeout):
-    """Free and total MiB, or None without exactly one readable NVIDIA device."""
+    """Free and total MiB, or None without exactly one NVIDIA device. Raises when the driver fails to answer."""
     try:
         value = subprocess.check_output(
             ["nvidia-smi", "--query-gpu=memory.free,memory.total", "--format=csv,noheader,nounits"],
@@ -191,7 +191,7 @@ def _memory(timeout):
         free, total = map(int, value.split(b","))
         if 0 <= free <= total:
             return free, total
-    except (OSError, subprocess.SubprocessError, ValueError):
+    except (OSError, ValueError):
         pass
     return None
 
@@ -250,16 +250,25 @@ def _wait(directory, name, args, start):
                 return admitted
         if reason == "probe" and (not args.wait or now < deadline):
             # Only the FIFO head can probe. Never hold the mutex during a driver call.
-            reading = _memory(min(2, max(0.2, deadline - now)) if args.wait else 2)
-            if reading:
-                free, total = reading
-                if automatic:
-                    floor = min(4096, total // 2)
-            elif automatic:
-                automatic, floor = False, 0
-            else:
-                raise RelayError("gpu_unknown", "The memory check requires one readable NVIDIA device.")
-            continue
+            try:
+                reading = _memory(min(5, max(0.2, deadline - now)) if args.wait else 5)
+            except subprocess.SubprocessError as exc:
+                # A crowded card can take seconds to answer. Keep the place in the queue and ask again.
+                # Without an explicit floor, a driver that refuses outright means there is no card to check.
+                reading = None
+                if not automatic or isinstance(exc, subprocess.TimeoutExpired):
+                    reason = "unreadable"
+            if reason != "unreadable":
+                if reading:
+                    free, total = reading
+                    if automatic:
+                        floor = min(4096, total // 2)
+                elif automatic:
+                    automatic, floor = False, 0
+                else:
+                    raise RelayError("gpu_unknown", "The memory check requires one readable NVIDIA device.")
+                continue
+            now = time.monotonic()
         notice = {
             **state,
             "position": position,
@@ -290,12 +299,14 @@ def _wait(directory, name, args, start):
                     "No job started: an earlier launch is still starting and has not taken its GPU memory "
                     f"yet. Retry later, increase the queue wait, or lower {args.memory_flag}."
                 )
+            elif reason == "unreadable":
+                message = "No job started: the graphics card did not answer. Retry later or wait longer."
             raise RelayError("gpu_timeout", message, notice)
         if previous != (position, reason) or now - last_notice >= 10:
             print(json.dumps(notice), file=sys.stderr, flush=True)
             previous = position, reason
             last_notice = now
-        time.sleep(min(1 if free is not None else 0.2, deadline - now))
+        time.sleep(min(1 if free is not None or reason == "unreadable" else 0.2, deadline - now))
         free = None
 
 
@@ -354,7 +365,7 @@ def status():
         return {"running": 0, "waiting": 0, "limit": None}
 
 
-def run(args):
+def run(args, environment=lambda owner: {}):
     if args.status and not args.job:
         print(json.dumps(status()))
         return 0
@@ -363,6 +374,8 @@ def run(args):
     with reserve(args) as slot:
         slot.bind(os.getpid(), external=True)
         try:
+            # Asked after the queue, because the answer can change during a long wait.
+            os.environ.update(environment(os.getpid()))
             os.execvp(args.job[1], args.job[1:])
         finally:
             slot.forget()

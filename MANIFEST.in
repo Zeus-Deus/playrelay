@@ -1,4 +1,5 @@
 include plugin.json mcp.json AGENTS.md __main__.py
+include skills/*/SKILL.md
 include playrelay/projects/releases.json
 include docs/*.md
 include integration/*.py

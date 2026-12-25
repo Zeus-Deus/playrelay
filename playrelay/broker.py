@@ -180,12 +180,17 @@ class _Game:
                 reply.set_exception(RelayError("disconnected", "Game detached; outcome unknown."))
 
 
+# Temporary-file cleaners delete folders that look untouched for a day, even with a game attached.
+_KEEP_S = 600
+
+
 class Broker:
     def __init__(self, directory: str | Path, *, lab: bool = False, idle: float = 0):
         if lab and idle:
             raise RelayError("invalid_arguments", "A lab session is never released for being idle.")
         self._idle = idle
         self._reaper: asyncio.Task | None = None
+        self._keeper: asyncio.Task | None = None
         self.directory = Path(directory)
         self.lab = lab
         self._server: asyncio.AbstractServer | None = None
@@ -224,6 +229,7 @@ class Broker:
                 data = encode({"v": VERSION, "role": role, "port": port, "token": token})
                 self._create(f"{role}.json", data)
                 self._tokens[token] = role
+            self._keeper = asyncio.create_task(self._keep())
             if self._idle:
                 self._reaper = asyncio.create_task(self._reap())
         except BaseException:
@@ -240,9 +246,9 @@ class Broker:
         if not server:
             return
         server.close()
-        if self._reaper:
-            self._reaper.cancel()
-            await asyncio.gather(self._reaper, return_exceptions=True)
+        for chore in filter(None, (self._keeper, self._reaper)):
+            chore.cancel()
+            await asyncio.gather(chore, return_exceptions=True)
         for task, writer in self._tasks.items():
             writer.transport.abort()
             task.cancel()
@@ -256,6 +262,12 @@ class Broker:
         self._tokens.clear()
         with suppress(OSError):
             self.directory.rmdir()
+
+    async def _keep(self):
+        while True:
+            await asyncio.sleep(_KEEP_S)
+            with suppress(OSError):
+                os.utime(self.directory)
 
     async def _reap(self):
         """Detach a game nobody uses. Tickets stay valid, and the game decides whether to exit."""

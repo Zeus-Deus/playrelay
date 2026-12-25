@@ -211,6 +211,11 @@ def main(argv=None) -> int:
                 help="browser-visible port on an SSH tunnel; use with an explicit --port",
             )
             _share(command)
+    record = commands.add_parser("record", help="save what a player sees as a small video")
+    record.add_argument("ticket", type=Path, help="player, spectator or human ticket file")
+    record.add_argument("path", type=Path, help="new .mp4, .mkv or .webm file")
+    record.add_argument("--seconds", type=int, default=60)
+    record.add_argument("--fps", type=int, default=30)
     args = parser.parse_args(argv)
     try:
         if args.command == "web":
@@ -223,7 +228,22 @@ def main(argv=None) -> int:
             print(json.dumps({"links": tailnet.links()}, indent=2))
             return 0
         if args.command == "gpu":
-            return gpu.run(args)
+            from playrelay.projects import unreal_cache
+
+            return gpu.run(args, environment=unreal_cache.environment)
+        if args.command == "record":
+            from playrelay.record import Recording
+
+            clip = Recording(
+                Client(args.ticket).call, str(args.path.absolute()), seconds=args.seconds, fps=args.fps
+            )
+            try:
+                clip.wait()
+            except KeyboardInterrupt:
+                clip.stop()
+            facts = clip.facts()
+            print(json.dumps(facts))
+            return 1 if "error" in facts else 0
         if args.command in ("preview", "doctor"):
             from playrelay import host
 

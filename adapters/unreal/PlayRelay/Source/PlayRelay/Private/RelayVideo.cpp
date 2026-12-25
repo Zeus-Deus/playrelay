@@ -6,6 +6,7 @@
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
 #include "Framework/Application/SlateApplication.h"
+#include "HAL/IConsoleManager.h"
 #include "IImageWrapperModule.h"
 #include "ImageCore.h"
 #include "Misc/CommandLine.h"
@@ -52,6 +53,11 @@ void FVideo::Bind(int32 Port, const FString& Token)
     int32 Requested = 0;
     if (FParse::Value(FCommandLine::Get(), TEXT("PlayRelayCaptureFPS="), Requested) && Requested > 0)
         MaxFPS = FMath::Min(Requested, 60);
+    // Nothing paces an offscreen game. Hundreds of frames a second starve the picture's own GPU copies
+    // until it freezes. Any limit the game or its user has set has a higher priority and stays.
+    IConsoleVariable* Limit = IConsoleManager::Get().FindConsoleVariable(TEXT("t.MaxFPS"));
+    if (Limit && Limit->GetFloat() <= 0 && FSlateApplication::Get().IsRenderingOffScreen())
+        Limit->Set(60.0f, ECVF_SetByScalability);
     Window = Viewport->GetWindow();
     Images = &FModuleManager::LoadModuleChecked<IImageWrapperModule>(TEXT("ImageWrapper"));
     Worker = Async(EAsyncExecution::Thread, [this, Sockets, Port, Token] { Publish(*Sockets, Port, Token); });

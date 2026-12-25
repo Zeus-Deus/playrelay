@@ -22,6 +22,10 @@ _GUIDE = (
     "is not a play-test."
 )
 
+_TAKES = {
+    "start": "only backend: native or compose",
+    "record": "path with optional seconds and fps, or only stop: true",
+}
 _SEAT = {"type": "string", "maxLength": 64, "description": "Your seat, from relay_start."}
 
 
@@ -110,7 +114,7 @@ def serve(client: Client | Seats) -> None:
             arguments = dict(arguments)
             seat["seat"] = arguments.pop("seat")
         if op in LIFECYCLE and not valid_options(op, arguments):
-            allowed = "only backend: native or compose" if op == "start" else "no arguments"
+            allowed = _TAKES.get(op, "no arguments")
             return refusal(RelayError("invalid_arguments", f"{name} takes {allowed}"))
         if op not in LIFECYCLE and (code := denial(role, op, arguments)):
             return refusal(RelayError(code, explain(op, arguments)))

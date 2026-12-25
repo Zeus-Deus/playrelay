@@ -2,6 +2,13 @@
 
 These are local results on Linux x86-64, not hosted CI results. Run the [build steps](running.md) first. Use a new private `RUN` directory for each batch. Run the native keyboard check in a private desktop, not against another person's active window.
 
+## Small clips and a steadier queue · 0.7.0
+
+- `python -B -m integration.clip "$LATCH" --runtime "$UE" --out "$RUN"` recorded the Latch fixture on Unreal 5.9.0 over managed MCP while the player looked around. A 9.4-second 720p clip took 1.8 MB, 583 times less than its raw frames. The game ran as many ticks as without recording. A second clip was finished when the seat closed. The fixture is a simple scene drawn unlit; detailed games compress less.
+- The same offscreen fixture without a frame limit ran at about 600 frames a second and its picture froze within 20 seconds of play. With the new limit it delivered pictures for the whole 30-second run. A limit of 100 set by the user stayed in place.
+- In an isolated network without IPv6, an Unreal job under `playrelay gpu` crashed at startup with 0.6.1 and started with 0.7.0.
+- A graphics driver that does not answer, and a session folder that looks abandoned to a file cleaner, are covered by `tests/test_gpu.py` and `tests/test_broker.py`, not by a live overload or a day-long session.
+
 ## Unreal without IPv6 · 0.6.1
 
 - `playrelay run --check` started a Unreal 5.9.0 test game on Linux in an isolated network. With IPv6 off, 0.6.0 exited at startup. 0.6.1 connected over IPv4 to the shared cache. Without an installed cache server it fell back to a cache in memory. With IPv6 on, the launch is unchanged. A cache server that was already running stayed up. One that PlayRelay started ended with the game, as Unreal's own setting asked.

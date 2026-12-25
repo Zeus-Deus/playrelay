@@ -113,6 +113,62 @@ class Admission(unittest.TestCase):
         self.assertEqual(reads.call_count, 3)
         self.assertEqual(json.loads(notices.getvalue().splitlines()[0])["reason"], "ram")
 
+    def test_a_card_too_busy_to_answer_does_not_lose_the_place_in_the_queue(self):
+        busy = subprocess.TimeoutExpired("nvidia-smi", 5)
+        refused = subprocess.CalledProcessError(15, "nvidia-smi")
+        for floor, failures in ((1000, [busy, refused]), (None, [busy])):
+            args = Namespace(slots=2, wait=30, min_free_mib=floor, min_free_ram_mib=0, memory_flag="")
+            notices = StringIO()
+            answers = [*failures, b"9000, 16000\n"]
+            with (
+                self.subTest(floor=floor),
+                patch.dict(os.environ, self.env),
+                patch.object(gpu.subprocess, "check_output", side_effect=answers) as reads,
+                patch.object(gpu.time, "sleep"),
+                redirect_stderr(notices),
+                gpu.reserve(args),
+            ):
+                self.assertEqual(gpu.status()["running"], 1)
+            self.assertEqual(reads.call_count, len(answers))
+            self.assertEqual(json.loads(notices.getvalue().splitlines()[0])["reason"], "unreadable")
+
+    def test_a_card_that_never_answers_is_named_as_the_reason(self):
+        args = Namespace(slots=2, wait=0, min_free_mib=1000, min_free_ram_mib=0, memory_flag="")
+        with (
+            patch.dict(os.environ, self.env),
+            patch.object(gpu.subprocess, "check_output", side_effect=subprocess.TimeoutExpired("x", 5)),
+            self.assertRaises(RelayError) as error,
+            gpu.reserve(args),
+        ):
+            self.fail("started without knowing the free memory")
+        self.assertEqual(error.exception.code, "gpu_timeout")
+        self.assertIn("did not answer", error.exception.message)
+
+    def test_a_queued_job_gets_what_it_needs_only_when_its_turn_comes(self):
+        args = Namespace(
+            slots=2,
+            wait=0,
+            min_free_mib=0,
+            min_free_ram_mib=0,
+            memory_flag="",
+            status=False,
+            job=["--", "game"],
+        )
+        turns = []
+
+        def environment(owner):
+            turns.append((owner, gpu.status()["running"]))
+            return {"RELAY_TEST_SWITCH": "on"}
+
+        def launch(*_):
+            self.assertEqual(os.environ["RELAY_TEST_SWITCH"], "on")
+            raise FileNotFoundError
+
+        with patch.dict(os.environ, self.env), patch.object(gpu.os, "execvp", launch):
+            with self.assertRaises(FileNotFoundError):
+                gpu.run(args, environment)
+        self.assertEqual(turns, [(os.getpid(), 1)])
+
     def test_ram_is_checked_without_being_asked(self):
         def admit(free, total, settling=0, **options):
             args = Namespace(slots=2, wait=0, min_free_mib=0, memory_flag="--min-free-mib", **options)

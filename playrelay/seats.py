@@ -35,7 +35,7 @@ class Seats:
             raise RelayError("invalid_arguments", "seat: use the value returned by relay_start")
         if op == "start":
             return self._start(seat, args)
-        name, found = self._find(op, seat, controls="lease" in args)
+        name, found = self._find(op, seat, controls="lease" in args or op in ("stop", "record"))
         if found is None:
             result = self._none.call(op, **args)
             if op == "status" and (listed := self._list()):
@@ -61,7 +61,7 @@ class Seats:
                 "unknown_seat", "That seat is closed. Call relay_start.", details={"seats": self._list()}
             )
         # Another chat may own the only seat. Reading it is harmless. Playing or stopping it is not.
-        if len(seats) == 1 and op != "stop" and not controls:
+        if len(seats) == 1 and not controls:
             return next(iter(seats.items()))
         if op == "status":
             return None, None

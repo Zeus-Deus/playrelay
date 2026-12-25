@@ -51,7 +51,7 @@ async def call(session, op, *, error=None, **args):
 async def lifecycle(*flags):
     async with connect(*flags) as session:
         tools = {t.name for t in (await session.list_tools()).tools}
-        expected = set(tools_for("player")) | {"start", "status", "stop", "sessions"}
+        expected = set(tools_for("player")) | {"start", "status", "stop", "sessions", "record"}
         if tools != {"relay_" + name for name in expected}:
             raise AssertionError("wrong managed tool set")
         await call(session, "start", path=".", error="invalid_arguments")

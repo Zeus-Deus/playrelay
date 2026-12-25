@@ -18,6 +18,7 @@ from pathlib import Path
 # Pin the spectator projection before an update, not on the first watch request.
 from playrelay import sessions, viewer
 from playrelay.client import Client, RelayError
+from playrelay.record import MAX_FPS, MAX_SECONDS, SUFFIXES, Recording
 from playrelay.version import RELEASE
 from protocol.operations import ROLES
 
@@ -55,6 +56,7 @@ _SOURCES = (
             "seats",
             "mcp_server",
             "sessions",
+            "record",
             "gpu",
             "tailnet",
             "child",
@@ -140,6 +142,13 @@ LIFECYCLE = {
         "Call with your seat when play-testing is finished, so an unused game does not keep holding memory. Disconnects "
         "the game and retires this server's broker and tickets. The game may exit on disconnect."
     ),
+    "record": _tool(
+        "Save what the player sees as a small, compressed video. Returns at once and records in the "
+        "background while you play; stop=true finishes early, and relay_status shows the clip. Use this for "
+        "footage instead of saving frames one by one: raw frames take hundreds of times more space. If you "
+        "must render frames with a game's own tool, pipe them straight into a video encoder, with a lossless "
+        "codec when exact pixels matter. Needs ffmpeg and a game that shows a picture. No sound."
+    ),
 }
 
 
@@ -149,7 +158,17 @@ LIFECYCLE["start"]["inputSchema"]["properties"]["backend"] = {
 }
 
 
+LIFECYCLE["record"]["inputSchema"]["properties"] = {
+    "path": {"type": "string", "description": f"New absolute file: {', '.join(SUFFIXES)}."},
+    "seconds": {"type": "integer", "minimum": 1, "maximum": MAX_SECONDS, "description": "Default 60."},
+    "fps": {"type": "integer", "minimum": 1, "maximum": MAX_FPS, "description": "Default 30."},
+    "stop": {"type": "boolean", "description": "Finish the current clip now. Pass it alone."},
+}
+
+
 def valid_options(op, args):
+    if op == "record":
+        return args == {"stop": True} or "path" in args and args.keys() <= {"path", "seconds", "fps"}
     return not args or (
         op == "start" and args.keys() == {"backend"} and args["backend"] in ("native", "compose")
     )
@@ -212,6 +231,8 @@ class ManagedPlayer:
         self._code: tempfile.TemporaryDirectory | None = None
         self._client: Client | None = None
         self._files = {}
+        self._clip: Recording | None = None
+        self._clips = threading.Lock()  # Finishing a file must not hold up play.
 
     def _compose(self, base: Path, root: Path):
         if sys.platform != "linux" or os.getuid() == 0:
@@ -318,6 +339,8 @@ class ManagedPlayer:
             raise
 
     def _stop(self):
+        if self._clip is not None:
+            self._clip.stop()
         if self._publication is not None:
             self._publication.close()
             self._publication = None
@@ -395,9 +418,26 @@ class ManagedPlayer:
             if status["attached"]:
                 status["next"] = _PLAY
                 self._presence(status)
+        if self._clip is not None:
+            status["clip"] = self._clip.facts()
         if _reload_required():
             status.update(reload_required=True, next=_RELOAD)
         return status
+
+    def _record(self, stop=False, **options):
+        with self._clips:
+            clip, client = self._clip, self._client
+            if stop:
+                if clip is None:
+                    raise RelayError("not_recording", "Pass a path to start a clip.")
+                return clip.stop()
+            if client is None:
+                raise RelayError("not_running", "Call relay_start first, then connect a development game.")
+            if clip is not None and clip.facts()["recording"]:
+                raise RelayError("already_recording", "Finish the current clip with stop=true first.")
+            # If the seat closes meanwhile, its broker is gone and the clip ends by itself.
+            self._clip = Recording(client.call, **options)
+            return self._clip.facts()
 
     def _presence(self, status):
         if self._publication is None:
@@ -422,6 +462,11 @@ class ManagedPlayer:
                 return sessions.catalog()
             except OSError:
                 raise RelayError("lifecycle_error", "Cannot discover local sessions.") from None
+        if op == "record":
+            try:
+                return self._record(**args)
+            except (OSError, subprocess.SubprocessError):
+                raise RelayError("record_failed", "Cannot start ffmpeg or write there.") from None
         with self._lock:
             if self._closed:
                 raise RelayError("disconnected")

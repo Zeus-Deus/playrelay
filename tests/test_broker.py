@@ -4,6 +4,7 @@ import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from playrelay.client import Client, RelayError
 from playrelay.wire import decode, encode
@@ -38,6 +39,19 @@ class BrokerTests(unittest.IsolatedAsyncioTestCase):
         reply, reader, writer = await self.send("adapter", "attach")
         self.assertIn("result", reply)
         return reader, writer
+
+    async def test_a_long_session_does_not_look_abandoned_to_a_file_cleaner(self):
+        import os
+
+        from playrelay import broker
+
+        with patch.object(broker, "_KEEP_S", 0.05):
+            session = broker.Broker(self.root.parent / "long")
+            await session.start()
+            self.addAsyncCleanup(session.close)
+            os.utime(session.directory, (1, 1))
+            await asyncio.sleep(0.3)
+            self.assertGreater(session.directory.stat().st_mtime, 1000)
 
     async def test_human_takeover_can_be_bound_to_an_exact_attachment(self):
         reader, writer = await self.attach()

@@ -72,6 +72,13 @@ class UnrealCacheTest(unittest.TestCase):
         self.assertEqual(unreal_cache.flags(4321), [f"-NoZenAutoLaunch=127.0.0.1:{port}"])
         self.assertNotIn("--owner-pid", (self.install / "started").read_text())
 
+    def test_a_queued_job_passes_the_switches_on_to_unreal(self):
+        with patch("playrelay.projects.unreal_cache.flags", return_value=["-One", "-Two"]):
+            with patch.dict("os.environ", UE_CmdLineArgs="-Mine"):
+                self.assertEqual(unreal_cache.environment(1), {"UE_CmdLineArgs": "-Mine -One -Two"})
+        with patch("playrelay.projects.unreal_cache.flags", return_value=[]):
+            self.assertEqual(unreal_cache.environment(1), {})
+
     def test_another_cache_setup_can_be_kept(self):
         with patch.dict("os.environ", PLAYRELAY_UNREAL_CACHE="unchanged"):
             self.assertEqual(unreal_cache.flags(1), [])

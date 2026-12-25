@@ -60,6 +60,13 @@ class SeatTests(unittest.TestCase):
         )
         self.refused("no_game", "observe", seat=one["seat"])
 
+    def test_nobody_records_or_finishes_another_chats_clip(self):
+        one = self.seats.call("start")
+        self.refused("seat_required", "record", stop=True)
+        self.refused("not_recording", "record", seat=one["seat"], stop=True)
+        self.refused("invalid_arguments", "record", seat=one["seat"])
+        self.refused("invalid_arguments", "record", seat=one["seat"], path="/clip.mp4", stop=True)
+
     def test_nobody_stops_a_game_without_naming_it(self):
         one = self.seats.call("start")
         self.refused("seat_required", "stop")

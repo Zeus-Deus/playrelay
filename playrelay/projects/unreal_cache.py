@@ -37,6 +37,14 @@ def _ready(port):
         connection.close()
 
 
+def environment(owner):
+    """The same switches for a queued job that may start Unreal itself, even from its own script."""
+    extra = flags(owner)
+    if not extra:
+        return {}
+    return {"UE_CmdLineArgs": " ".join(filter(None, [os.environ.get("UE_CmdLineArgs"), *extra]))}
+
+
 def flags(owner, patience=30):
     """Extra switches for one game. A server that stops with its users stays up for process `owner`."""
     if _has_ipv6() or os.environ.get("PLAYRELAY_UNREAL_CACHE") == "unchanged":

@@ -19,8 +19,9 @@ ALLOW = {
     "contracts": {"protocol", "wire"},
     "director": {"protocol", "wire", "contracts"},
     "client": {"protocol", "wire"},
+    "record": {"wire"},
     "viewer": {"protocol", "client", "viewer", "tailnet"},
-    "managed": {"client", "protocol", "sessions", "version", "viewer"},
+    "managed": {"client", "protocol", "record", "sessions", "version", "viewer"},
     "web": {"protocol", "wire"},
     "seats": {"client", "managed", "protocol"},
     "mcp_server": {"seats", "protocol", "client", "managed", "version"},
@@ -39,6 +40,7 @@ ALLOW = {
         "diagnostics",
     },
     "__main__": {
+        "record",
         "seats",
         "web",
         "tailnet",

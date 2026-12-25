@@ -65,7 +65,7 @@ To play through Hermes, call `relay_start`, then run `playrelay run ./MyGame --t
 
 Use [sessions](docs/sessions.md) to find a game to watch, [keep a browser station open](docs/running.md#keep-the-browser-open) across builds, or [save a repeatable test](docs/scenarios.md). [Sharing a GPU?](docs/sessions.md#sharing-a-gpu-on-linux) Rendered launches queue by default on Linux; `playrelay gpu --status` shows occupancy. Headless checks bypass the queue.
 
-**Want a video?** Ask your agent to record a clip. `relay_record` saves what the player sees as a normal, small video while it plays. It needs `ffmpeg` and a game that shows a picture. [Recording →](docs/media.md#record-a-clip)
+**Want a video?** Ask your agent to record a clip. `relay_record` saves what the player sees as a normal, small video while it plays. It needs `ffmpeg` 5.1 or newer and a game that shows a picture. [Recording →](docs/media.md#record-a-clip)
 
 **Hearing your agent's game?** PlayRelay's viewer is already silent for you when an agent opens it in an automated Chromium browser; [the agent still gets the sound](docs/station.md#hear-the-game). If the game has its own web page, start the agent's browser with `--mute-audio`. Your own browser isn't affected. In Hermes, this replaces any browser flags you already set:
 

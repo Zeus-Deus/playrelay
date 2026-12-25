@@ -4,7 +4,7 @@ These are local results on Linux x86-64, not hosted CI results. Run the [build s
 
 ## Small clips and a steadier queue · 0.7.0
 
-- `python -B -m integration.clip "$LATCH" --runtime "$UE" --out "$RUN"` recorded the Latch fixture on Unreal 5.9.0 over managed MCP while the player looked around. A 9.3-second 720p clip took 1.9 MB, 521 times less than its raw frames. The game ran as many ticks as without recording. A second clip was finished when the seat closed. The fixture is a simple scene drawn unlit; detailed games compress less.
+- `python -B -m integration.clip "$LATCH" --runtime "$UE" --out "$RUN"` recorded the Latch fixture on Unreal 5.9.0 over managed MCP while the player looked around. A 9.4-second 720p clip took 2.1 MB, 481 times less than its raw frames. The game ran as many ticks as without recording. A second clip was finished when the seat closed. The fixture is a simple scene drawn unlit; detailed games compress less.
 - The same offscreen fixture without a frame limit ran at about 600 frames a second and its picture froze within 20 seconds of play. With the new limit it delivered pictures for the whole 30-second run, also after the game applied its user settings. Unreal's own frame smoothing at 30 and an explicit `t.MaxFPS 0` stayed as they were.
 - With the encoder held to 6, 15 and 50% of one processor core, 1080p clips of 20 seconds stopped within 12 seconds and played at the right length with fewer pictures.
 - In an isolated network without IPv6, an Unreal job under `playrelay gpu` crashed at startup with 0.6.1 and started with 0.7.0.

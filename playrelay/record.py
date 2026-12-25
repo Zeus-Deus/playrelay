@@ -20,17 +20,37 @@ _LOST = ("not_ready", "busy", "timeout")
 _GONE_S = 5
 _CLOSE_S = 30
 # Each picture is stamped when it arrives, so a slow encoder costs pictures, never time or a backlog.
-_INPUT = "-use_wallclock_as_timestamps 1 -f image2pipe -framerate 1000 -c:v mjpeg -i -".split()
+# A finer clock than this would mark the file as needing a decoder that phones do not have.
+_INPUT = f"-use_wallclock_as_timestamps 1 -f image2pipe -framerate {MAX_FPS} -c:v mjpeg -i -".split()
 # Pictures arrive as JPEG. Video players expect even sizes and HD colours.
 _FILTER = "scale=ceil(iw/2)*2:ceil(ih/2)*2:in_color_matrix=bt601:out_color_matrix=bt709:out_range=tv"
+# Reordered pictures (B-frames) would make a file that ends in a long still look too short to players.
 _OUTPUT = (
-    "-fps_mode vfr -c:v libx264 -preset veryfast -pix_fmt yuv420p "
+    "-fps_mode vfr -c:v libx264 -preset veryfast -bf 0 -pix_fmt yuv420p "
     "-colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv"
 ).split()
 
 
 def _whole(value, most):
     return type(value) is int and 1 <= value <= most
+
+
+def _encodes():
+    """Some builds of ffmpeg are too old or lack the encoder. Say so now, not after the play."""
+    if not shutil.which("ffmpeg"):
+        return False
+    source = "-v error -f lavfi -i color=size=64x64:duration=0.1".split()
+    try:
+        test = subprocess.run(
+            ["ffmpeg", *source, *_OUTPUT, "-f", "null", "-"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=20,
+        )
+    except subprocess.TimeoutExpired:
+        return True  # A busy computer, not a missing encoder.
+    return test.returncode == 0
 
 
 class Recording:
@@ -47,8 +67,10 @@ class Recording:
             raise RelayError("invalid_arguments", f"Use 1-{MAX_SECONDS} seconds and 1-{MAX_FPS} fps.")
         if os.path.lexists(target):
             raise RelayError("file_exists", "Choose a new file. Recordings never overwrite one.")
-        if not shutil.which("ffmpeg"):
-            raise RelayError("missing_ffmpeg", "Install ffmpeg to record clips.")
+        if not _encodes():
+            raise RelayError(
+                "missing_ffmpeg", "Install ffmpeg 5.1 or newer with H.264 (libx264) to record."
+            )
         self._call, self.path, self._fps, self._limit = call, target, fps, seconds
         self._pictures = 0
         self._length = self._blind = 0.0
@@ -88,25 +110,29 @@ class Recording:
         self._pictures += 1
 
     def _feed(self, number, image):
-        start = seen = time.monotonic()
-        failing = None
+        start = seen = due = time.monotonic()
+        failing = ended = None
         self._write(image)
         while True:
             now = time.monotonic()
-            self._length = min(now - start, self._limit)
-            pause = min(1 / self._fps, start + self._limit - now)
-            if pause <= 0 or self._halt.wait(pause):
+            due = max(due + 1 / self._fps, now)  # Never a burst after a slow moment.
+            if not ended and now - start >= self._limit:
+                ended = "time"
+            if ended or self._halt.wait(min(due, start + self._limit) - now):
+                now = time.monotonic()
+                self._length = min(now - start, self._limit)
                 if now - seen > 1:
                     self._blind += now - seen
                 self._write(image)  # Without it the clip would end at its last change.
-                return "time" if pause <= 0 else "stopped"
+                return ended or "stopped"
+            self._length = time.monotonic() - start
             try:
                 latest, picture = self._picture()
             except RelayError as exc:
                 now = time.monotonic()
                 failing = None if exc.code in _LOST else failing or now
                 if failing and now - failing >= _GONE_S:
-                    return exc.code
+                    ended = exc.code
                 continue
             now = time.monotonic()
             if now - seen > 1:

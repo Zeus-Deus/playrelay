@@ -58,11 +58,12 @@ jobs:
           persist-credentials: false
       - run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld
+          sudo apt-get install -y clang lld ffmpeg
           python3 -m venv "$RUNNER_TEMP/qa"
           source "$RUNNER_TEMP/qa/bin/activate"
           python -m pip install '.[qa]'
           python -m playwright install --with-deps chromium
+          python -B -m unittest discover -s tests -p test_record.py -v
           python -B -m unittest integration.viewport_test -v
           python -B examples/browser/build.py "$RUNNER_TEMP/garden.html"
           python -B examples/browser/test_browser.py "$RUNNER_TEMP/garden.html"

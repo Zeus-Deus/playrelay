@@ -51,7 +51,7 @@ class Recording(unittest.TestCase):
         return clip
 
     def probe(self):
-        fields = "stream=width,height,pix_fmt:format=duration"
+        fields = "stream=width,height,pix_fmt,level:format=duration"
         raw = subprocess.check_output(
             ["ffprobe", "-v", "error", "-show_entries", fields, "-of", "json", self.path]
         )
@@ -69,6 +69,7 @@ class Recording(unittest.TestCase):
         self.assertAlmostEqual(duration, 2, delta=0.3)
         self.assertEqual((stream["width"], stream["height"]), (322, 182))
         self.assertEqual(stream["pix_fmt"], "yuv420p")
+        self.assertLessEqual(stream["level"], 42, "phones cannot play this")
 
     def test_stop_finishes_a_playable_file(self):
         clip = self.begin(Game(pictures("320x180")), seconds=60)
@@ -96,8 +97,26 @@ class Recording(unittest.TestCase):
         game.error = "no_game"
         with patch.object(record, "_GONE_S", 0.5):
             clip.wait(5)
-        self.assertEqual(clip.facts()["ended"], "no_game")
-        self.assertGreater(self.probe()[1], 0.2)
+        facts = clip.facts()
+        self.assertEqual(facts["ended"], "no_game")
+        self.assertAlmostEqual(self.probe()[1], facts["seconds"], delta=0.2)
+
+    def test_a_picture_lost_until_the_end_does_not_shorten_the_clip(self):
+        game = Game(pictures("320x180"))
+        clip = self.begin(game, seconds=60)
+        time.sleep(0.5)
+        game.error = "not_ready"
+        time.sleep(2)
+        self.assertGreater(clip.stop()["without_picture_s"], 1.5)
+        self.assertAlmostEqual(self.probe()[1], 2.5, delta=0.4)
+
+    def test_keeps_up_with_the_asked_frame_rate(self):
+        game = Game(pictures("320x180"))
+        answer = game.call
+        game.call = lambda op: time.sleep(0.01) or answer(op)
+        clip = self.begin(game, seconds=60, fps=30)
+        time.sleep(3)
+        self.assertGreater(clip.stop()["pictures"], 80)
 
     def test_a_level_change_does_not_end_the_clip(self):
         game = Game(pictures("320x180"))
@@ -112,7 +131,7 @@ class Recording(unittest.TestCase):
 
     def test_an_encoder_that_hangs_is_ended_with_the_clip(self):
         stuck = self.path.with_name("ffmpeg")
-        stuck.write_text("#!/bin/sh\nexec sleep 60\n")
+        stuck.write_text('#!/bin/sh\ncase "$*" in *lavfi*) exit 0;; esac\nexec sleep 60\n')
         stuck.chmod(0o700)
         game = Game(pictures("1280x720"))
         with patch.dict(os.environ, PATH=f"{stuck.parent}:{os.environ['PATH']}"):
@@ -154,4 +173,15 @@ class WithoutEncoder(unittest.TestCase):
         with TemporaryDirectory() as tmp, patch.object(record.shutil, "which", return_value=None):
             with self.assertRaises(RelayError) as error:
                 record.Recording(Game([b""]).call, f"{tmp}/clip.mp4", seconds=5)
+        self.assertEqual(error.exception.code, "missing_ffmpeg")
+
+    @unittest.skipUnless(os.name == "posix", "shell script")
+    def test_refuses_a_build_that_cannot_make_the_file(self):
+        with TemporaryDirectory() as tmp:
+            old = Path(tmp) / "ffmpeg"
+            old.write_text("#!/bin/sh\nexit 1\n")
+            old.chmod(0o700)
+            with patch.dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}"):
+                with self.assertRaises(RelayError) as error:
+                    record.Recording(Game([b""]).call, f"{tmp}/clip.mp4", seconds=5)
         self.assertEqual(error.exception.code, "missing_ffmpeg")

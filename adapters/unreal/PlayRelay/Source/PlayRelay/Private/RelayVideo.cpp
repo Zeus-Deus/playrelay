@@ -66,7 +66,7 @@ void FVideo::Pace(float DeltaSeconds)
     if (!FSlateApplication::Get().IsRenderingOffScreen() || GEngine->bUseFixedFrameRate ||
         GEngine->GetMaxTickRate(DeltaSeconds) > 0)
         return;
-    IConsoleVariable* Limit = IConsoleManager::Get().FindConsoleVariable(TEXT("t.MaxFPS"));
+    static IConsoleVariable* Limit = IConsoleManager::Get().FindConsoleVariable(TEXT("t.MaxFPS"));
     // "Unlimited" set in a config file, on the command line or in the console is a choice.
     if (Limit && (Limit->GetFlags() & ECVF_SetByMask) <= ECVF_SetByScalability)
         Limit->Set(60.0f, ECVF_SetByScalability);

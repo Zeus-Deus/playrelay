@@ -147,7 +147,7 @@ LIFECYCLE = {
         "background while you play; stop=true finishes early, and relay_status shows the clip. Use this for "
         "footage instead of saving frames one by one: raw frames take hundreds of times more space. If you "
         "must render frames with a game's own tool, pipe them straight into a video encoder, with a lossless "
-        "codec when exact pixels matter. Needs ffmpeg and a game that shows a picture. No sound."
+        "codec when exact pixels matter. Needs ffmpeg 5.1 or newer and a game that shows a picture. No sound."
     ),
 }
 

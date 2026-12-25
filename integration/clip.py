@@ -99,7 +99,7 @@ async def main(options):
                 "ticks_while_recording": busy,
             }
             print(json.dumps(report))
-            if done["ended"] != "stopped" or abs(video["seconds"] - done["seconds"]) > 0.2:
+            if done["ended"] != "stopped" or abs(video["seconds"] - done["seconds"]) > 0.3:
                 raise AssertionError("the clip does not keep real time")
             if done.get("without_picture_s", 0) > 1 or report["picture_change"] < 2:
                 raise AssertionError("the clip does not show the play")

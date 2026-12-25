@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -29,7 +30,7 @@ get = lambda key: next(a.split("=", 1)[1] for a in own if a.startswith(key + "="
 env = dict(os.environ, **dict(a.split("=", 2)[1:] for a in own if a.startswith("--setenv=")))
 log = next(a for a in own if a.startswith("--property=StandardOutput=")).split("truncate:")[1]
 with open(log, "wb") as out:
-    game = subprocess.Popen([c.replace("$$", "$") for c in command], cwd=get("--working-directory"),
+    game = subprocess.Popen(command[:1] + [c.replace("$$", "$") for c in command[1:]], cwd=get("--working-directory"),
                             env=env, stdout=out, stderr=out, start_new_session=True)
 os.makedirs(os.environ["UNITS"], exist_ok=True)
 code = None
@@ -208,16 +209,71 @@ class Play(unittest.TestCase):
         self.assertEqual(error["details"]["programs"], ["Editor.sh", "Game.sh"])
         self.opened("--start", "Game.sh")
 
-    def test_a_single_file_game_brings_nothing_else_along(self):
-        code, result = self.run_cli("play", self.build / "Game.sh", "--on", "sofa", "--wait", 1)
-        self.assertEqual(result["state"], "open", result)
-        self.assertEqual(sorted(p.name for p in self.there.iterdir()), ["Game.sh", "played"])
+    def test_a_launcher_is_not_sent_without_its_game(self):
+        self.refused("invalid_arguments", "play", self.build / "Game.sh", "--on", "sofa")
+        alone = self.tmp / "alone"
+        alone.mkdir()
+        shutil.copy2(self.build / "Game.sh", alone)
+        code, result = self.run_cli("play", alone / "Game.sh", "--on", "sofa", "--wait", 1)
+        self.assertEqual((code, result["state"]), (0, "open"), result)
 
     def test_an_agents_own_saves_can_stay_behind(self):
-        (self.build / "Saved").mkdir()
-        (self.build / "Saved/agent.sav").write_text("not yours")
-        self.opened("--on", "sofa", "--exclude", "Saved")
-        self.assertFalse((self.there / "Saved").exists())
+        for folder in ("Saved", "Deep/Saved", "Deep/Kept"):
+            (self.build / folder).mkdir(parents=True)
+            (self.build / folder / "agent.sav").write_text("not yours")
+        self.opened("--on", "sofa", "--exclude", "Saved", "--exclude", "/Kept")
+        left = sorted(str(p.relative_to(self.there)) for p in self.there.rglob("*.sav"))
+        self.assertEqual(left, ["Deep/Kept/agent.sav"])
+
+    def test_a_second_sender_cannot_touch_an_open_game(self):
+        """The first copy is slow. Meanwhile somebody else sends, opens and plays the same game."""
+        real, held = shutil.which("rsync"), self.tmp / "held"
+        slow = self.tmp / "tools/rsync"
+        slow.write_text(
+            f'#!/bin/sh\nif [ -n "$SLOW" ] && [ "$1" != --server ]; then touch {held}; sleep 6; fi\nexec {real} "$@"\n'
+        )
+        slow.chmod(0o700)
+        command = [
+            sys.executable,
+            "-B",
+            "-m",
+            "playrelay",
+            "play",
+            str(self.build),
+            "--on",
+            "sofa",
+            "--wait",
+            "1",
+        ]
+        first = subprocess.Popen(
+            command, cwd=ROOT, env={**self.env, "SLOW": "1"}, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+        )
+        while not held.exists():
+            time.sleep(0.05)
+        self.opened("--on", "sofa")
+        (self.there / "data/level one.pak").write_text("the player's")
+        _, error = first.communicate(timeout=40)
+        self.assertEqual(first.returncode, 1)
+        self.assertIn(b"already_open", error)
+        self.assertEqual((self.there / "data/level one.pak").read_text(), "the player's")
+
+    def test_only_one_copy_at_a_time(self):
+        import fcntl
+
+        self.there.parent.mkdir(parents=True)
+        with self.there.with_name("game.lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.refused("busy", "play", self.build, "--on", "sofa")
+            # A copy that was just cut off lets go after a moment. That is not a reason to refuse.
+            threading.Timer(2, fcntl.flock, (lock, fcntl.LOCK_UN)).start()
+            self.opened("--on", "sofa")
+
+    def test_odd_file_names_arrive(self):
+        for name in ("#hash", ";semi", "-dash", "new\nline", "$HOME"):
+            (self.build / name).write_text(name)
+        self.opened("--on", "sofa")
+        for name in ("#hash", ";semi", "-dash", "new\nline", "$HOME"):
+            self.assertEqual((self.there / name).read_text(), name)
 
 
 if __name__ == "__main__":

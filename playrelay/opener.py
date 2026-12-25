@@ -2,17 +2,21 @@
 
 `playrelay play` also sends this file over SSH as text, so it uses nothing but Python itself.
 A build that was sent here belongs to its sender. Whatever the game writes belongs to the player.
+A new build waits in its own folder. It is moved into place only when it is complete and the game is closed.
 """
 
+import fcntl
 import json
 import os
 import platform
 import shutil
 import subprocess
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 _SPARE = 2 * 1024**3  # Never fill the player's disk to the brim.
+_PATIENCE_S = 10  # A copy that was cut off needs a moment to end on this side.
 
 
 class Refused(Exception):
@@ -57,12 +61,34 @@ def _save(name, record):
 
 
 def _stamp(path):
-    """Size and time as the sender gave them, or None. A link has no useful time of its own."""
+    """What tells one version of a file from another: size and time, or where a link leads."""
     try:
         info = path.lstat()
+        return [0, "link " + os.readlink(path)] if path.is_symlink() else [info.st_size, int(info.st_mtime)]
     except OSError:
         return None
-    return [-1, 0] if path.is_symlink() else [info.st_size, int(info.st_mtime)]
+
+
+def _incoming(name):
+    return _base() / f"{name}.incoming"
+
+
+@contextmanager
+def _turn(name):
+    """One change to a build at a time. The sender's rsync holds the same lock while it copies."""
+    _base().mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (_base() / f"{name}.lock").open("w") as lock:
+        deadline = time.monotonic() + _PATIENCE_S
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() > deadline:
+                    message = "This build is being sent or opened there right now. Try again later."
+                    raise Refused("busy", message) from None
+                time.sleep(0.2)
+        yield
 
 
 def _state(name):
@@ -98,36 +124,74 @@ def _desktop():
         raise Refused("no_desktop", "Nobody is logged in to a desktop on that computer.")
 
 
-def prepare(name, files, system, start):
-    """Say where the build goes and which files to leave alone, because the game changed them here."""
+def _changed(root, relative, stamp, sent):
+    """The game or the player changed this file after it was sent."""
+    present = _stamp(root / relative)
+    return present is not None and present != stamp and present not in sent.get(relative, [])
+
+
+def prepare(name, files, system, launcher, token):
+    """Say where the build goes and which files to leave alone, because they were changed here."""
     if [platform.system(), platform.machine()] != system:
         here = f"{platform.system()} {platform.machine()}"
         raise Refused("wrong_platform", f"That computer runs {here}. Export the game for it first.")
-    if not shutil.which("rsync"):
-        raise Refused("missing_tool", "Install rsync on that computer.")
+    if not shutil.which("rsync") or not shutil.which("flock"):
+        raise Refused("missing_tool", "Install rsync and util-linux on that computer.")
     _desktop()
-    _closed(name)
-    root = _base() / name
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    record = _load(name)
-    sent = record.get("sent") or {}
-    kept, need = [], 0
-    for relative, stamp in files.items():
-        present = _stamp(root / relative)
-        if present and present not in sent.get(relative, []):
-            kept.append(relative)
-        elif present != stamp:
-            need += max(0, stamp[0])
-    if start in kept:
-        raise Refused("modified", f"{start} was changed on that computer. Remove this build there first.")
-    if need + _SPARE > shutil.disk_usage(root).free:
-        raise Refused("no_space", f"The build needs {need // 1024**2} MiB and some room to spare there.")
-    # An interrupted copy leaves both versions behind. Neither may look like the player's work.
+    with _turn(name):
+        _closed(name)
+        record = _load(name)
+        if record and record.get("launcher") not in (None, launcher):
+            raise Refused("name_taken", f"Another game here has the name {name}. Choose --name.")
+        root, incoming = _base() / name, _incoming(name)
+        sent = record.get("sent") or {}
+        kept = [relative for relative, stamp in files.items() if _changed(root, relative, stamp, sent)]
+        if launcher in kept:
+            raise Refused(
+                "modified", f"{root / launcher} was changed there. Delete that file or choose --name."
+            )
+        need = sum(
+            stamp[0]
+            for relative, stamp in files.items()
+            if relative not in kept and stamp not in (_stamp(root / relative), _stamp(incoming / relative))
+        )
+        for folder in (root, incoming):
+            folder.mkdir(mode=0o700, exist_ok=True)
+        if need + _SPARE > shutil.disk_usage(root).free:
+            raise Refused(
+                "no_space", f"The build needs {need // 1024**2} MiB and some room to spare there."
+            )
+        _save(name, {**record, "root": str(root), "sent": sent, "launcher": launcher, "token": token})
+    return {
+        "root": str(root),
+        "incoming": str(incoming),
+        "lock": str(_base() / f"{name}.lock"),
+        "kept": kept,
+        "bytes": need,
+        "replaces": record.get("folder"),
+    }
+
+
+def _install(name, record, files):
+    """Move a complete build into place. The game is closed and nobody else is sending."""
+    root, incoming, sent = Path(record["root"]), _incoming(name), record["sent"]
+    kept = [relative for relative, stamp in files.items() if _changed(root, relative, stamp, sent)]
+    moves = [r for r, stamp in files.items() if r not in kept and _stamp(root / r) != stamp]
+    for relative in moves:
+        if _stamp(incoming / relative) != files[relative]:
+            raise Refused("incomplete", f"{relative} did not arrive. Run the same command again.")
+    # Stopped halfway, both versions of a file are the sender's. Neither may look like the player's work.
     for relative, stamp in files.items():
         if relative not in kept:
             sent[relative] = [*(old for old in sent.get(relative, []) if old != stamp), stamp]
-    _save(name, {**record, "root": str(root), "sent": sent})
-    return {"root": str(root), "kept": kept, "bytes": need}
+    _save(name, record)
+    _forget(root, sent, keep=files)
+    for relative in moves:
+        (root / relative).parent.mkdir(parents=True, exist_ok=True)
+        os.replace(incoming / relative, root / relative)
+    record["sent"] = {r: [stamp] if r not in kept else sent.get(r, []) for r, stamp in files.items()}
+    shutil.rmtree(incoming, ignore_errors=True)
+    return kept
 
 
 def _forget(root, sent, keep=()):
@@ -145,22 +209,45 @@ def _forget(root, sent, keep=()):
             pass  # The game keeps something here.
 
 
-def start(name, launcher, arguments, environment, wait, source, root=None, files=None):
+def start(name, launcher, arguments, environment, wait, source, folder, files=None, token=None):
     _desktop()
-    _closed(name)
-    _base().mkdir(mode=0o700, parents=True, exist_ok=True)
-    record = _load(name)
-    if files is None:
-        if record.get("sent"):
-            raise Refused("name_taken", "A build sent from another computer has this name. Choose --name.")
-        record = {"root": root}
-    else:
-        sent = record["sent"]
-        _forget(Path(record["root"]), sent, keep=files)
-        record["sent"] = {relative: sent.get(relative, []) for relative in files}
-    program = Path(record["root"]) / launcher
+    version = (_systemctl("--version").stdout.split() + ["", "0"])[1]
+    version = int(version) if version.isdigit() else 0
+    if version < 248:
+        raise Refused("unsupported", "Opening a game needs systemd 248 or newer.")
+    kept = []
+    with _turn(name):
+        _closed(name)
+        record = _load(name)
+        if files is None:
+            if "sent" in record:
+                raise Refused(
+                    "name_taken", "A build sent from another computer has this name. Choose --name."
+                )
+            record = {"root": folder}
+        else:
+            if record.get("token") != token:
+                raise Refused(
+                    "busy", "Somebody else sent this build at the same time. Run the same command again."
+                )
+            kept = _install(name, record, files)
+        record.update(launcher=launcher, folder=folder, opened=int(time.time()), **{"from": source})
+        record.pop("token", None)
+        _save(name, record)
+        _open(name, Path(record["root"]) / launcher, arguments, environment, version)
+    deadline = time.monotonic() + wait
+    while (state := _state(name))[0] == "open" and time.monotonic() < deadline:
+        time.sleep(0.25)
+    result = {"name": name, "state": state[0], "root": record["root"], "log": str(_base() / f"{name}.log")}
+    if kept:
+        result["kept_from_player"] = kept[:20]
+    if state[0] != "open":
+        result.update(exit_code=state[1] or 0, output=_tail(name))
+    return result
+
+
+def _open(name, program, arguments, environment, version):
     log = _base() / f"{name}.log"
-    _save(name, {**record, "from": source, "opened": int(time.time())})
     command = [
         "systemd-run",
         "--user",
@@ -170,26 +257,23 @@ def start(name, launcher, arguments, environment, wait, source, root=None, files
     ]
     command += ["--property=TimeoutStopSec=20", f"--property=StandardOutput=truncate:{log}"]
     command += [f"--property=StandardError=append:{log}"]
-    version = _systemctl("--version").stdout.split()
-    if len(version) > 1 and version[1].isdigit() and int(version[1]) >= 250:
+    if version >= 250:
         # Some launchers start the game and leave. The game must not close with them.
         command.append("--property=ExitType=cgroup")
     command += [f"--setenv={key}={value}" for key, value in environment.items()]
-    # systemd replaces $NAME in arguments, even without a shell.
-    command += ["--", *(part.replace("$", "$$") for part in (str(program), *arguments))]
+    # systemd replaces $NAME in arguments, even without a shell, but takes the program as it is.
+    command += ["--", str(program), *(part.replace("$", "$$") for part in arguments)]
     _systemctl("reset-failed", _unit(name))
-    begun = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=40)
+    try:
+        begun = subprocess.run(
+            command, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=40
+        )
+    except subprocess.TimeoutExpired:
+        raise Refused("open_failed", "systemd did not answer in time.") from None
     if begun.returncode:
         raise Refused(
             "open_failed", (begun.stderr.strip().splitlines() or ["systemd refused to start it."])[-1]
         )
-    deadline = time.monotonic() + wait
-    while (state := _state(name))[0] == "open" and time.monotonic() < deadline:
-        time.sleep(0.25)
-    result = {"name": name, "state": state[0], "root": record["root"], "log": str(log)}
-    if state[0] != "open":
-        result.update(exit_code=state[1] or 0, output=_tail(name))
-    return result
 
 
 def builds():
@@ -228,17 +312,20 @@ def stop(name):
 def remove(name):
     """Take back what was sent. Saves and settings the game made stay."""
     _known(name)
-    _closed(name)
-    record = _load(name)
     left = 0
-    if "sent" in record:
-        root = Path(record["root"])
-        _forget(root, record["sent"])
-        left = sum(1 for path in root.rglob("*") if not path.is_dir())
-        if not left:
-            shutil.rmtree(root, ignore_errors=True)
-    for suffix in (".json", ".log"):
-        (_base() / f"{name}{suffix}").unlink(missing_ok=True)
+    with _turn(name):
+        _closed(name)
+        record = _load(name)
+        if "sent" in record:
+            root = Path(record["root"])
+            _forget(root, record["sent"])
+            left = sum(1 for path in root.rglob("*") if not path.is_dir())
+            if not left:
+                shutil.rmtree(root, ignore_errors=True)
+        shutil.rmtree(_incoming(name), ignore_errors=True)
+        # The lock stays. Deleting it would let two others each hold "the" lock.
+        for suffix in (".json", ".log"):
+            (_base() / f"{name}{suffix}").unlink(missing_ok=True)
     return {"name": name, "removed": True, "player_files_kept": left}
 
 

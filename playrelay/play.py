@@ -9,6 +9,8 @@ import json
 import os
 import platform
 import re
+import secrets
+import shlex
 import socket
 import subprocess
 import sys
@@ -103,11 +105,11 @@ def _program(path):
 
 def _locate(build, wanted):
     """The folder to play from and the program in it."""
-    build = build.absolute()
+    build = build.resolve()
     if build.is_file():
         if wanted or not _program(build):
             raise _invalid("Pass an executable game, or its folder with --start.")
-        return build.parent, build.name, True
+        return build.parent, build.name
     if not build.is_dir():
         raise RelayError("no_build", "No such folder. Export the game with its engine first.")
     if (
@@ -125,7 +127,7 @@ def _locate(build, wanted):
         program = build / wanted
         if ".." in Path(wanted).parts or Path(wanted).is_absolute() or not _program(program):
             raise _invalid("--start must name an executable inside the folder.")
-        return build, wanted, False
+        return build, wanted
     folder = build
     while True:
         inside = sorted(folder.iterdir())
@@ -136,22 +138,23 @@ def _locate(build, wanted):
     if len(found) != 1:
         names = [str(path.relative_to(build)) for path in found[:20]]
         raise RelayError("choose_start", "Pass --start with the program to open.", {"programs": names})
-    return build, str(found[0].relative_to(build)), False
+    return build, str(found[0].relative_to(build))
 
 
-def _files(root, only, excluded):
+def _files(root, excluded):
     """Every file with its size and time. A link that leaves the build would be broken elsewhere."""
     found = {}
     real = root.resolve()
     for folder, folders, names in os.walk(root):
-        if only:
-            folders[:], names = [], [only]
         for name in [*names, *(name for name in folders if (Path(folder) / name).is_symlink())]:
             path = Path(folder) / name
             relative = path.relative_to(root)
-            parts = [relative.as_posix(), *(parent.as_posix() for parent in relative.parents)]
+            # As in .gitignore: a plain name counts at any depth, a path counts from the top.
+            paths = [relative.as_posix(), *(parent.as_posix() for parent in relative.parents)]
             if any(
-                fnmatch.fnmatchcase(part, pattern.rstrip("/")) for part in parts for pattern in excluded
+                fnmatch.fnmatchcase(part, pattern.strip("/"))
+                for pattern in excluded
+                for part in (paths if "/" in pattern.rstrip("/") else relative.parts)
             ):
                 continue
             if path.is_symlink():
@@ -163,21 +166,15 @@ def _files(root, only, excluded):
     return found
 
 
-def _send(device, root, target, names):
+def _send(device, root, plan, names):
+    """Copy what differs from the build that is there, next to it. A broken copy continues next time."""
+    command = ["rsync", "-a", "-s", "--from0", "--files-from=-", "--partial-dir=.playrelay-partial"]
+    command += [f"--compare-dest={plan['root']}", "-e", " ".join(_SSH)]
+    command += ["--rsync-path", f"flock -w {opener._PATIENCE_S} {shlex.quote(plan['lock'])} rsync"]
     try:
         run = subprocess.run(
-            [
-                "rsync",
-                "-a",
-                "-s",
-                "--from0",
-                "--files-from=-",
-                "-e",
-                " ".join(_SSH),
-                f"{root}/",
-                f"{device}:{target}/",
-            ],
-            input=b"\0".join(os.fsencode(name) for name in names),
+            [*command, f"{root}/", f"{device}:{plan['incoming']}/"],
+            input=b"\0".join(b"./" + os.fsencode(name) for name in names),  # rsync skips a plain "#name".
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
         )
@@ -205,7 +202,9 @@ def play(options):
             raise _invalid("--env takes NAME=VALUE.")
         environment[key] = value
     device = _device(options.on)
-    root, program, single = _locate(options.build, options.start)
+    root, program = _locate(options.build, options.start)
+    if device and options.build.is_file() and len(list(root.iterdir())) > 1:
+        raise _invalid(f"That file may need its neighbours. Pass the folder with --start {program}.")
     name = _name(options.name or Path(program).stem)
     request = {
         "op": "start",
@@ -215,21 +214,25 @@ def play(options):
         "environment": environment,
         "wait": options.wait,
         "source": socket.gethostname(),
+        "folder": str(root),
     }
     if device is None:
-        result = _ask(None, **request, root=str(root))
+        result = _ask(None, **request)
     else:
-        files = _files(root, program if single else None, options.exclude)
+        files = _files(root, options.exclude)
         if program not in files:
             raise _invalid("--exclude leaves out the program itself.")
         system = [platform.system(), platform.machine()]
-        plan = _ask(device, op="prepare", name=name, files=files, system=system, start=program)
+        token = secrets.token_hex(8)
+        plan = _ask(
+            device, op="prepare", name=name, files=files, system=system, launcher=program, token=token
+        )
         print(f"Sending up to {plan['bytes'] / 1e6:.0f} MB to {device}.", file=sys.stderr, flush=True)
         kept = set(plan["kept"])
-        _send(device, root, plan["root"], [entry for entry in files if entry not in kept])
-        result = _ask(device, **request, files=files)
-        if kept:
-            result["kept_from_player"] = sorted(kept)[:20]
+        _send(device, root, plan, [entry for entry in files if entry not in kept])
+        result = _ask(device, **request, files=files, token=token)
+        if plan["replaces"] not in (None, str(root)):
+            result["replaced"] = plan["replaces"]
     result["device"] = device or socket.gethostname()
     print(json.dumps(result, indent=2))
     return 0 if result["state"] == "open" else 1

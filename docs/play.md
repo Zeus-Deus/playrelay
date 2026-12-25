@@ -16,12 +16,12 @@ The command watches for 10 seconds (`--wait`) and prints `state: open`, or why t
 
 Development stays where it is. Only the build is sent, and later builds only send what changed.
 
-- **Needs:** Linux on both sides, `rsync` on both, Python 3 there, and `ssh DEVICE` working without a password prompt. A Tailscale name works when SSH does. PlayRelay doesn't have to be installed there. The person must be logged in to a desktop.
+- **Needs:** Linux on both sides, `rsync` on both, Python 3 and systemd 248 or newer there, and `ssh DEVICE` working without a password prompt. A Tailscale name works when SSH does. PlayRelay doesn't have to be installed there. The person must be logged in to a desktop.
 - **`DEVICE`** is any name `ssh` accepts. Naming the computer you are on simply opens the game there. An agent can't know where you sit unless its app says so; otherwise tell it the name.
 - **Where it goes:** `~/.local/share/playrelay/builds/NAME`. The name comes from the program, or `--name`.
-- **What the player keeps:** saves and settings the game writes next to itself stay when a new build arrives. A file from the build that was changed there is kept and listed in `kept_from_player`. Files dropped from the build are removed.
-- **What not to send:** `--exclude PATTERN` leaves files out, such as saves from an agent's own test.
-- An open game is never replaced. A stopped copy continues where it left off when you run the command again.
+- **What the player keeps:** saves and settings the game writes next to itself stay when a new build arrives. A file from the build that was changed there is kept and listed in `kept_from_player`. Files dropped from the build are removed. If the name last held a build from another folder, the answer shows it as `replaced`; give different games different names.
+- **What not to send:** `--exclude PATTERN` leaves files out, such as saves from an agent's own test. `Saved` matches a file or folder of that name anywhere, `Game/Saved` only that path.
+- An open game is never replaced. A new build is copied next to the old one and moved into place when it is complete, so it needs that much extra space for a moment. An interrupted copy continues when you run the command again.
 
 ```sh
 playrelay builds --on DEVICE                 # list them and their size

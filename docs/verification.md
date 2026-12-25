@@ -6,8 +6,9 @@ These are local results on Linux x86-64, not hosted CI results. Run the [build s
 
 - One command on a laptop sent a 2.8 GB Unreal 5.9.0 Shipping build to a second Linux computer over SSH on a wired gigabit network and opened it there, full screen at the monitor's own 2560×1440. It took 52 seconds, 25 of them watching that the game stayed open. A capture of the window showed the game's main menu. The build had been exported on the laptop earlier the same day.
 - Sending the same build again took about a second. Replacing it with another version of the same game took about five, and the checksums of its content files matched the source. `-windowed` after `--` gave a window instead of full screen.
+- A copy cut off after eight seconds continued on the next try, and the checksums of all files matched. Sending to a game that was still open was refused.
 - A second Unreal game opened in place on the same computer. Closing and listing worked from the laptop.
-- `tests/test_play.py` covers saves, changed settings, dropped files, an interrupted copy, a crash at startup and refusals. It uses real `rsync` with stand-ins for SSH and systemd.
+- `tests/test_play.py` covers saves, changed settings, dropped files, an interrupted copy, a second sender while the game is open, a crash at startup and refusals. It uses real `rsync` with stand-ins for SSH and systemd.
 - Not tested: other desktops than Hyprland, a slow or remote network, Godot and Bevy exports, and different Linux distributions on the two sides. Windows and macOS are not supported.
 
 ## Small clips and a steadier queue · 0.7.0

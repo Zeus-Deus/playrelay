@@ -213,7 +213,7 @@ def main(argv=None) -> int:
             _share(command)
     record = commands.add_parser("record", help="save what a player sees as a small video")
     record.add_argument("ticket", type=Path, help="player, spectator or human ticket file")
-    record.add_argument("path", type=Path, help="new .mp4, .mkv or .webm file")
+    record.add_argument("path", type=Path, help="new .mp4 or .mkv file")
     record.add_argument("--seconds", type=int, default=60)
     record.add_argument("--fps", type=int, default=30)
     args = parser.parse_args(argv)

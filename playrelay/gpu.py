@@ -213,6 +213,7 @@ def _wait(directory, name, args, start):
     previous = None
     last_notice = start
     free = None
+    refusals = 0
     # Unset means automatic: skip hosts that cannot be read, scale down for small cards.
     automatic = args.min_free_mib is None
     floor = args.min_free_mib or 0
@@ -254,12 +255,14 @@ def _wait(directory, name, args, start):
                 reading = _memory(min(5, max(0.2, deadline - now)) if args.wait else 5)
             except subprocess.SubprocessError as exc:
                 # A crowded card can take seconds to answer. Keep the place in the queue and ask again.
-                # Without an explicit floor, a driver that refuses outright means there is no card to check.
+                # A driver that keeps refusing outright means there is no card to check.
                 reading = None
-                if not automatic or isinstance(exc, subprocess.TimeoutExpired):
+                refusals = 0 if isinstance(exc, subprocess.TimeoutExpired) else refusals + 1
+                if not refusals or (not automatic and args.wait and refusals < 5):
                     reason = "unreadable"
             if reason != "unreadable":
                 if reading:
+                    refusals = 0
                     free, total = reading
                     if automatic:
                         floor = min(4096, total // 2)
@@ -372,10 +375,11 @@ def run(args, environment=lambda owner: {}):
     if args.status or len(args.job) < 2 or args.job[0] != "--":
         raise RelayError("invalid_arguments", "Use gpu --status or gpu [options] -- COMMAND ...")
     with reserve(args) as slot:
+        # Asked after the queue, because the answer can change during a long wait. It can take a while,
+        # so the job counts as starting until then.
+        os.environ.update(environment(os.getpid()))
         slot.bind(os.getpid(), external=True)
         try:
-            # Asked after the queue, because the answer can change during a long wait.
-            os.environ.update(environment(os.getpid()))
             os.execvp(args.job[1], args.job[1:])
         finally:
             slot.forget()

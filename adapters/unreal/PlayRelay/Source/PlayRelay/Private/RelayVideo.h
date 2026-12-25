@@ -25,6 +25,7 @@ public:
     ~FVideo();
     void SetHuman(bool bActive) { Human = bActive; }
     void Bind(int32 Port, const FString& Token);
+    void Pace(float DeltaSeconds); // Game thread, every tick while bound.
     bool IsBound() const { return Handle.IsValid(); }
     TSharedRef<FJsonObject> Report() const;
 

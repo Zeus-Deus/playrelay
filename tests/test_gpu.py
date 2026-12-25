@@ -132,6 +132,20 @@ class Admission(unittest.TestCase):
             self.assertEqual(reads.call_count, len(answers))
             self.assertEqual(json.loads(notices.getvalue().splitlines()[0])["reason"], "unreadable")
 
+    def test_a_missing_card_is_reported_soon_even_with_a_long_wait(self):
+        args = Namespace(slots=2, wait=3600, min_free_mib=1000, min_free_ram_mib=0, memory_flag="")
+        refused = subprocess.CalledProcessError(9, "nvidia-smi")
+        with (
+            patch.dict(os.environ, self.env),
+            patch.object(gpu.subprocess, "check_output", side_effect=refused) as reads,
+            patch.object(gpu.time, "sleep"),
+            redirect_stderr(StringIO()),
+            self.assertRaises(RelayError) as error,
+            gpu.reserve(args),
+        ):
+            self.fail("started without a card")
+        self.assertEqual((error.exception.code, reads.call_count), ("gpu_unknown", 5))
+
     def test_a_card_that_never_answers_is_named_as_the_reason(self):
         args = Namespace(slots=2, wait=0, min_free_mib=1000, min_free_ram_mib=0, memory_flag="")
         with (

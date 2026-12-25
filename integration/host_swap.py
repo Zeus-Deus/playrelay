@@ -33,7 +33,7 @@ async def connect(plugin, env, *args):
             tools = {t.name for t in (await session.list_tools()).tools}
             expected = set(tools_for("player"))
             if args[0] == "manage":
-                expected.update({"start", "status", "stop", "sessions"})
+                expected.update({"start", "status", "stop", "sessions", "record"})
             require(tools == {"relay_" + key for key in expected}, "wrong player catalog")
             yield session
 

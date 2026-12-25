@@ -4,13 +4,13 @@ On an Unreal development build, pass `-PlayRelayVideo` with the usual `-PlayRela
 
 ## Record a clip
 
-`relay_record` takes a new absolute `.mp4`, `.mkv` or `.webm` path, with optional `seconds` (default 60, at most 1800) and `fps` (default 30, at most 60). It returns at once and records in the background. `stop=true` finishes early, and `relay_status` shows the clip. Without MCP, use a role ticket:
+`relay_record` takes a new absolute `.mp4` or `.mkv` path, with optional `seconds` (default 60, at most 1800) and `fps` (default 30, at most 60). It returns at once and records in the background. `stop=true` finishes early, and `relay_status` shows the clip. Without MCP, use a role ticket:
 
 ```sh
 playrelay record "$SESSION/player.json" clip.mp4 --seconds 30
 ```
 
-The clip is made from the pictures described above, so it has their size and quality and no sound. `ffmpeg` compresses it while the game plays; raw frames never reach the disk. A clip keeps real time: while the picture is missing it repeats the last one and reports `without_picture_s`. It never overwrites a file, and PlayRelay never deletes one. Closing the seat finishes the clip.
+The clip is made from the pictures described above, so it has their size and quality and no sound. `ffmpeg` compresses it while the game plays; raw frames never reach the disk. A clip keeps real time: while the picture is missing the last one stays, and `without_picture_s` reports gaps of more than a second. A computer too busy to encode every picture gets a less smooth clip, not a longer one; `pictures` shows how many it holds. The clip ends when the game has been gone for five seconds. It never overwrites a file, and PlayRelay never deletes one. Closing the seat finishes the clip. An encoder that cannot finish within 30 seconds is stopped and reported as an error.
 
 This is a lossy record of play. For exact pixels, use the game's own renderer and pipe its frames into a lossless encoder. The bundled [game-footage skill](../skills/game-footage/SKILL.md) tells agents the same.
 
@@ -22,7 +22,7 @@ A frame used to be admitted only when the gameplay output buffer was empty. A co
 
 The game thread binds only the opted-in game window. Render callbacks poll fences before checking the capture deadline. They submit at most three normal GPU copies. If all three are still pending after 900 ms, one spare can carry new frames. No timeout makes a staging texture reusable: if all four fences stall, capture skips submissions until at least one signals. The newest signalled copy wins, with one replaceable CPU buffer waiting for the worker. A stalled or older copy cannot make frame numbers go backwards.
 
-The default ceiling is 60 captures/s and about 1080p30 worth of pixels. Pass `-PlayRelayCaptureFPS=20` for a lower ceiling. This caps capture, not the game's frame rate. An offscreen Unreal game with video and no `t.MaxFPS` of its own is limited to 60 frames a second, because an unlimited one can starve these copies until the picture freezes. Set `t.MaxFPS` in the game to choose another limit. A full ring, slow readback, slow encoding, oversized image or slow/failed media exchange reduces the target rate and JPEG quality. The remote human seat retains more cadence under pressure, within the same caps. Recovery steps back up after clear intervals of 1.5 seconds.
+The default ceiling is 60 captures/s and about 1080p30 worth of pixels. Pass `-PlayRelayCaptureFPS=20` for a lower ceiling. This caps capture, not the game's frame rate. An offscreen Unreal game with video and no frame limit of any kind is limited to 60 frames a second, because an unlimited one can starve these copies until the picture freezes. Set `t.MaxFPS` in a config file or on the command line to choose another limit, or 0 for none. A full ring, slow readback, slow encoding, oversized image or slow/failed media exchange reduces the target rate and JPEG quality. The remote human seat retains more cadence under pressure, within the same caps. Recovery steps back up after clear intervals of 1.5 seconds.
 
 A dedicated worker converts and encodes pixels. If a JPEG exceeds 1,536,000 bytes, it retries once at quality 45, halving each dimension for inputs above 1080p's pixel count. It uses that cheaper path for five seconds at the same input size. Read the actual dimensions from the JPEG. The worker does not start sending a frame aged 900 ms or more. It completes one record and waits for acknowledgment before taking the latest waiting copy. A failed exchange, including a missed deadline (750 ms or 1,500 ms since capture, whichever comes first), discards the connection including any partial packet. Retries back off for 500 ms. Neither the game nor the render thread waits for media I/O during capture. Shutdown removes the viewport delegate, drains render work and joins the worker.
 

@@ -2,6 +2,7 @@
 
 import base64
 import json
+import os
 import shutil
 import subprocess
 import time
@@ -93,9 +94,35 @@ class Recording(unittest.TestCase):
         clip = self.begin(game, seconds=60)
         time.sleep(0.5)
         game.error = "no_game"
-        clip.wait(5)
+        with patch.object(record, "_GONE_S", 0.5):
+            clip.wait(5)
         self.assertEqual(clip.facts()["ended"], "no_game")
         self.assertGreater(self.probe()[1], 0.2)
+
+    def test_a_level_change_does_not_end_the_clip(self):
+        game = Game(pictures("320x180"))
+        clip = self.begin(game, seconds=60)
+        for code in ("no_game", "unavailable"):
+            game.error = code
+            time.sleep(0.6)
+            game.error = None
+            time.sleep(0.3)
+        self.assertEqual(clip.stop()["ended"], "stopped")
+        self.assertAlmostEqual(self.probe()[1], 1.8, delta=0.5)
+
+    def test_an_encoder_that_hangs_is_ended_with_the_clip(self):
+        stuck = self.path.with_name("ffmpeg")
+        stuck.write_text("#!/bin/sh\nexec sleep 60\n")
+        stuck.chmod(0o700)
+        game = Game(pictures("1280x720"))
+        with patch.dict(os.environ, PATH=f"{stuck.parent}:{os.environ['PATH']}"):
+            clip = self.begin(game, seconds=60)
+        time.sleep(1)
+        with patch.object(record, "_CLOSE_S", 0.5):
+            facts = clip.stop()
+        self.assertFalse(facts["recording"])
+        self.assertIn("error", facts)
+        self.assertIsNotNone(clip._encoder.poll())
 
     def test_refuses_without_a_picture_and_leaves_no_file(self):
         game = Game([])

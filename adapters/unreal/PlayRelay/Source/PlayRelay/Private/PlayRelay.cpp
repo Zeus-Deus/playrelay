@@ -462,6 +462,8 @@ public:
             StartAudio();
         if (Channel.IsReady() && Video && !Video->IsBound())
             Video->Bind(Channel.GetPort(), Channel.GetMediaToken());
+        if (Video && Video->IsBound())
+            Video->Pace(DeltaSeconds);
         if (!Channel.IsOpen() || !Channel.Flush())
         {
             ResetLab();

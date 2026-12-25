@@ -180,7 +180,8 @@ class _Game:
                 reply.set_exception(RelayError("disconnected", "Game detached; outcome unknown."))
 
 
-# Temporary-file cleaners delete folders that look untouched for a day, even with a game attached.
+# Some cleaners delete a temporary folder with nothing changed inside for a day, even with a game
+# attached. The tickets themselves must not change: their owner checks their identity.
 _KEEP_S = 600
 
 

@@ -53,15 +53,23 @@ void FVideo::Bind(int32 Port, const FString& Token)
     int32 Requested = 0;
     if (FParse::Value(FCommandLine::Get(), TEXT("PlayRelayCaptureFPS="), Requested) && Requested > 0)
         MaxFPS = FMath::Min(Requested, 60);
-    // Nothing paces an offscreen game. Hundreds of frames a second starve the picture's own GPU copies
-    // until it freezes. Any limit the game or its user has set has a higher priority and stays.
-    IConsoleVariable* Limit = IConsoleManager::Get().FindConsoleVariable(TEXT("t.MaxFPS"));
-    if (Limit && Limit->GetFloat() <= 0 && FSlateApplication::Get().IsRenderingOffScreen())
-        Limit->Set(60.0f, ECVF_SetByScalability);
     Window = Viewport->GetWindow();
     Images = &FModuleManager::LoadModuleChecked<IImageWrapperModule>(TEXT("ImageWrapper"));
     Worker = Async(EAsyncExecution::Thread, [this, Sockets, Port, Token] { Publish(*Sockets, Port, Token); });
     Handle = FSlateApplication::Get().GetRenderer()->OnBackBufferReadyToPresent().AddRaw(this, &FVideo::Present);
+}
+
+void FVideo::Pace(float DeltaSeconds)
+{
+    // Without a display nothing slows an unlimited game down. Hundreds of frames a second starve the
+    // picture's own GPU copies until it freezes. Applying game settings can clear the limit again.
+    if (!FSlateApplication::Get().IsRenderingOffScreen() || GEngine->bUseFixedFrameRate ||
+        GEngine->GetMaxTickRate(DeltaSeconds) > 0)
+        return;
+    IConsoleVariable* Limit = IConsoleManager::Get().FindConsoleVariable(TEXT("t.MaxFPS"));
+    // "Unlimited" set in a config file, on the command line or in the console is a choice.
+    if (Limit && (Limit->GetFlags() & ECVF_SetByMask) <= ECVF_SetByScalability)
+        Limit->Set(60.0f, ECVF_SetByScalability);
 }
 
 TSharedRef<FJsonObject> FVideo::Report() const

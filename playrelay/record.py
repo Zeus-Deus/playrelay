@@ -11,23 +11,22 @@ from pathlib import Path
 
 from playrelay.wire import RelayError
 
-SUFFIXES = (".mp4", ".mkv", ".webm")
+SUFFIXES = (".mp4", ".mkv")
 MAX_SECONDS = 1800
 MAX_FPS = 60
-# The picture can come back after these. Any other refusal ends the clip.
+# A game without a picture for a moment is still there. Any other failure may be a level change or a
+# full broker, so it ends the clip only when it lasts.
 _LOST = ("not_ready", "busy", "timeout")
+_GONE_S = 5
+_CLOSE_S = 30
+# Each picture is stamped when it arrives, so a slow encoder costs pictures, never time or a backlog.
+_INPUT = "-use_wallclock_as_timestamps 1 -f image2pipe -framerate 1000 -c:v mjpeg -i -".split()
 # Pictures arrive as JPEG. Video players expect even sizes and HD colours.
 _FILTER = "scale=ceil(iw/2)*2:ceil(ih/2)*2:in_color_matrix=bt601:out_color_matrix=bt709:out_range=tv"
-_COLOURS = (
-    "-colorspace",
-    "bt709",
-    "-color_primaries",
-    "bt709",
-    "-color_trc",
-    "bt709",
-    "-color_range",
-    "tv",
-)
+_OUTPUT = (
+    "-fps_mode vfr -c:v libx264 -preset veryfast -pix_fmt yuv420p "
+    "-colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv"
+).split()
 
 
 def _whole(value, most):
@@ -35,14 +34,14 @@ def _whole(value, most):
 
 
 class Recording:
-    """One clip in the background. It keeps real time: a missing picture repeats the last one."""
+    """One clip in the background, in real time. While the picture is missing, the last one stays."""
 
     def __init__(self, call, path, *, seconds=60, fps=30):
         target = Path(path) if isinstance(path, str) else Path()
         if not (target.is_absolute() and target.suffix in SUFFIXES and target.parent.is_dir()):
             raise RelayError(
                 "invalid_arguments",
-                f"path: use an absolute {', '.join(SUFFIXES)} file in an existing folder.",
+                f"path: use an absolute {' or '.join(SUFFIXES)} file in an existing folder.",
             )
         if not _whole(seconds, MAX_SECONDS) or not _whole(fps, MAX_FPS):
             raise RelayError("invalid_arguments", f"Use 1-{MAX_SECONDS} seconds and 1-{MAX_FPS} fps.")
@@ -50,74 +49,83 @@ class Recording:
             raise RelayError("file_exists", "Choose a new file. Recordings never overwrite one.")
         if not shutil.which("ffmpeg"):
             raise RelayError("missing_ffmpeg", "Install ffmpeg to record clips.")
-        self._call, self.path, self._fps, self._total = call, target, fps, seconds * fps
-        self._written = self._frozen = 0
+        self._call, self.path, self._fps, self._limit = call, target, fps, seconds
+        self._pictures = 0
+        self._length = self._blind = 0.0
         self._ended = self._error = None
         self._halt = threading.Event()
-        image = self._picture()  # Refuse now, not in the background, when there is nothing to see.
+        first = self._picture()  # Refuse now, not in the background, when there is nothing to see.
         self._log = tempfile.TemporaryFile()
         # A game matters more than its recording. The encoder outlives a killed host just long
         # enough to finish the file, because its input then ends.
         polite = ["nice", "-n", "10"] if shutil.which("nice") else []
         self._encoder = subprocess.Popen(
-            [*polite, "ffmpeg", "-v", "error", "-n", "-f", "image2pipe", "-c:v", "mjpeg"]
-            + ["-framerate", str(fps), "-i", "-", "-vf", _FILTER, "-pix_fmt", "yuv420p", *_COLOURS]
-            + [f"file:{target}"],
+            [*polite, "ffmpeg", "-v", "error", "-n", *_INPUT, "-vf", _FILTER, *_OUTPUT, f"file:{target}"],
             stdin=subprocess.PIPE,
             stdout=subprocess.DEVNULL,
             stderr=self._log,
             start_new_session=True,
         )
-        self._thread = threading.Thread(target=self._run, args=(image,), daemon=True)
+        self._thread = threading.Thread(target=self._run, args=first, daemon=True)
         self._thread.start()
 
     def _picture(self):
-        return base64.b64decode(self._call("frame")["jpeg"])
+        frame = self._call("frame")
+        return frame["number"], base64.b64decode(frame["jpeg"])
 
-    def _run(self, image):
+    def _run(self, number, image):
         ended = "encoder_failed"
         try:
-            ended = self._feed(image)
+            ended = self._feed(number, image)
         except OSError:
             pass  # The encoder left early. Its own message says why.
         finally:
             self._finish(ended)
 
-    def _feed(self, image):
-        start = time.monotonic()
-        lost = False
+    def _write(self, image):
+        self._encoder.stdin.write(image)
+        self._encoder.stdin.flush()
+        self._pictures += 1
+
+    def _feed(self, number, image):
+        start = seen = time.monotonic()
+        failing = None
+        self._write(image)
         while True:
-            due = min(int((time.monotonic() - start) * self._fps) + 1, self._total)
-            for _ in range(due - self._written):
-                self._encoder.stdin.write(image)
-                self._written += 1
-                self._frozen += lost
-            if self._written >= self._total:
-                return "time"
-            if self._halt.wait(max(0, start + self._written / self._fps - time.monotonic())):
-                return "stopped"
+            now = time.monotonic()
+            self._length = min(now - start, self._limit)
+            pause = min(1 / self._fps, start + self._limit - now)
+            if pause <= 0 or self._halt.wait(pause):
+                if now - seen > 1:
+                    self._blind += now - seen
+                self._write(image)  # Without it the clip would end at its last change.
+                return "time" if pause <= 0 else "stopped"
             try:
-                image, lost = self._picture(), False
+                latest, picture = self._picture()
             except RelayError as exc:
-                if exc.code not in _LOST:
+                now = time.monotonic()
+                failing = None if exc.code in _LOST else failing or now
+                if failing and now - failing >= _GONE_S:
                     return exc.code
-                lost = True
+                continue
+            now = time.monotonic()
+            if now - seen > 1:
+                self._blind += now - seen
+            seen, failing = now, None
+            if latest != number:
+                number, image = latest, picture
+                self._write(image)
 
     def _finish(self, ended):
         try:
             self._encoder.stdin.close()
         except OSError:
             pass
-        try:
-            self._encoder.wait(timeout=60)
-        except subprocess.TimeoutExpired:
-            self._encoder.kill()
-            self._encoder.wait()
-        if self._encoder.returncode:
+        if self._encoder.wait():
             ended = "encoder_failed"
             self._log.seek(0)
             lines = self._log.read(4000).decode(errors="replace").strip().splitlines()
-            self._error = lines[-1][:300] if lines else "ffmpeg stopped early."
+            self._error = lines[-1][:300] if lines else "ffmpeg stopped early. The file may not play."
         self._log.close()
         self._ended = ended
 
@@ -125,10 +133,11 @@ class Recording:
         facts = {
             "recording": self._ended is None,
             "path": str(self.path),
-            "seconds": round(self._written / self._fps, 1),
+            "seconds": round(self._length, 1),
+            "pictures": self._pictures,
         }
-        if self._frozen:
-            facts["without_picture_s"] = round(self._frozen / self._fps, 1)
+        if self._blind:
+            facts["without_picture_s"] = round(self._blind, 1)
         if self._ended is not None:
             facts["ended"] = self._ended
             facts["bytes"] = self.path.stat().st_size if self.path.is_file() else 0
@@ -140,6 +149,10 @@ class Recording:
         self._thread.join(timeout)
 
     def stop(self):
+        """Finish the file. An encoder that cannot do that in time is ended, never left behind."""
         self._halt.set()
-        self.wait(30)
+        self.wait(_CLOSE_S)
+        if self._thread.is_alive():
+            self._encoder.kill()
+            self.wait(_CLOSE_S)
         return self.facts()

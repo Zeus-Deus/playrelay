@@ -21,6 +21,11 @@ from playrelay.wire import RelayError
 
 _SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
 _MARK = "playrelay:"
+_BUSY = "playrelay: busy"
+# rsync may hide the exit code of the far side, so that side says it in words before the connection ends.
+_LOCKED_RSYNC = (
+    f'flock -E 75 -w {opener._PATIENCE_S} "$0" rsync "$@"; s=$?; [ $s = 75 ] && echo "{_BUSY}" >&2; exit $s'
+)
 
 
 def register(commands):
@@ -178,7 +183,7 @@ def _send(device, root, plan, names):
         "--timeout=60",
     ]
     command += [f"--compare-dest={plan['root']}", "-e", " ".join(_SSH)]
-    command += ["--rsync-path", f"flock -w {opener._PATIENCE_S} {shlex.quote(plan['lock'])} rsync"]
+    command += ["--rsync-path", f"sh -c {shlex.quote(_LOCKED_RSYNC)} {shlex.quote(plan['lock'])}"]
     try:
         run = subprocess.run(
             [*command, f"{root}/", f"{device}:{plan['incoming']}/"],
@@ -188,6 +193,8 @@ def _send(device, root, plan, names):
         )
     except FileNotFoundError:
         raise RelayError("missing_tool", "Install rsync to send a build.") from None
+    if run.returncode and _BUSY.encode() in run.stderr:
+        raise RelayError("busy", "Another copy of this build is still arriving there. Try again later.")
     if run.returncode:
         said = (run.stderr.decode(errors="replace").strip().splitlines() or ["rsync failed."])[0][:300]
         raise RelayError("copy_failed", f"{said} Run the same command again to continue.")

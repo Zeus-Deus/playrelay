@@ -142,7 +142,12 @@ def prepare(name, files, system, launcher, token):
         _closed(name)
         record = _load(name)
         if record and record.get("launcher") not in (None, launcher):
-            raise Refused("name_taken", f"Another game here has the name {name}. Choose --name.")
+            before = f" ({record['folder']})" if record.get("folder") else ""
+            raise Refused(
+                "name_taken",
+                f"{name} is there already and opens {record['launcher']}, not {launcher}. For the same game, "
+                f"pass the same folder as before{before}. For another game, choose --name.",
+            )
         root, incoming = _base() / name, _incoming(name)
         sent = record.get("sent") or {}
         kept = [relative for relative, stamp in files.items() if _changed(root, relative, stamp, sent)]

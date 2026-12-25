@@ -276,6 +276,29 @@ class Play(unittest.TestCase):
             threading.Timer(2, fcntl.flock, (lock, fcntl.LOCK_UN)).start()
             self.opened("--on", "sofa")
 
+    def test_a_copy_that_meets_another_one_says_so(self):
+        """The other sender takes the lock after this one was told it may copy."""
+        real, lock = shutil.which("rsync"), self.there.with_name("game.lock")
+        late = self.tmp / "tools/rsync"
+        late.write_text(
+            f'#!/bin/sh\n[ "$1" = --server ] || {{ flock {lock} sleep 14 >/dev/null 2>&1 & sleep 0.5; }}\nexec {real} "$@"\n'
+        )
+        late.chmod(0o700)
+        self.refused("busy", "play", self.build, "--on", "sofa")
+
+    def test_the_same_game_from_another_folder_is_told_what_to_do(self):
+        self.opened("--on", "sofa")
+        self.run_cli("builds", "--on", "sofa", "--stop", "game")
+        error = self.refused("name_taken", "play", self.build.parent, "--on", "sofa")
+        for part in ("My Game/Game.sh", str(self.build), "--name"):
+            self.assertIn(part, error["message"])
+        self.assertTrue((self.there / "Game.sh").exists())
+        # A first copy that was cut off has no folder to name yet.
+        record = self.there.with_name("game.json")
+        record.write_text(json.dumps({**json.loads(record.read_text()), "folder": None}))
+        error = self.refused("name_taken", "play", self.build.parent, "--on", "sofa")
+        self.assertNotIn("None", error["message"])
+
     def test_odd_file_names_arrive(self):
         for name in ("#hash", ";semi", "-dash", "new\nline", "$HOME"):
             (self.build / name).write_text(name)

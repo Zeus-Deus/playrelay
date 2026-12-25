@@ -48,7 +48,7 @@ def flags(owner, patience=30):
         arguments = shlex.split(context["CommandlineArguments"])
         port = int(arguments[arguments.index("--port") + 1])
         # A server without owners stays up for good. Giving it one would end it with this game.
-        if context.get("LimitProcessLifetime", True):
+        if context.get("LimitProcessLifetime"):
             arguments += ["--owner-pid", str(owner)]
         # With a server already running, this only adds the owner to it and exits.
         subprocess.Popen(

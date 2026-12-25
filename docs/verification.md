@@ -4,7 +4,7 @@ These are local results on Linux x86-64, not hosted CI results. Run the [build s
 
 ## Unreal without IPv6 · 0.6.1
 
-- `playrelay run --check` started a Unreal 5.9.0 test game on Linux in an isolated network. With IPv6 off, 0.6.0 exited at startup. 0.6.1 connected over IPv4 to the shared cache. Without an installed cache server it fell back to a cache in memory. With IPv6 on, the launch is unchanged. No cache server was left running.
+- `playrelay run --check` started a Unreal 5.9.0 test game on Linux in an isolated network. With IPv6 off, 0.6.0 exited at startup. 0.6.1 connected over IPv4 to the shared cache. Without an installed cache server it fell back to a cache in memory. With IPv6 on, the launch is unchanged. A cache server that was already running stayed up. One that PlayRelay started ended with the game, as Unreal's own setting asked.
 - `tests/fixtures/unreal/steer.py --case shelf` now also retries from right below something out of reach and repeats short walks there. Both end as `stuck`.
 
 ## Free look, a private seat per chat and the player's picture · 0.6.0

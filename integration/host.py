@@ -116,7 +116,7 @@ class Game:
         if not self.game:
             return
         try:
-            self.game.wait(timeout=25 if check else 2)
+            self.game.wait(timeout=90 if check else 2)  # A large game on a busy computer needs 40.
         except subprocess.TimeoutExpired:
             self.game.terminate()
             try:

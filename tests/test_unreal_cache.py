@@ -60,7 +60,7 @@ class UnrealCacheTest(unittest.TestCase):
         self.assertFalse((self.install / "started").exists())
 
     def test_without_ipv6_the_game_shares_the_same_cache_over_ipv4(self):
-        port = self.installed()
+        port = self.installed(LimitProcessLifetime=True)
         self.assertEqual(unreal_cache.flags(4321), [f"-NoZenAutoLaunch=127.0.0.1:{port}"])
         started = (self.install / "started").read_text().splitlines()
         self.assertIn(f"{self.home}/My Data", started)

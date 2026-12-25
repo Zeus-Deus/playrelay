@@ -180,6 +180,10 @@ def _install(name, record, files):
     for relative in moves:
         if _stamp(incoming / relative) != files[relative]:
             raise Refused("incomplete", f"{relative} did not arrive. Run the same command again.")
+    if moves and root.stat().st_dev != incoming.stat().st_dev:
+        raise Refused(
+            "unsupported", f"{root} is on another disk than its parent folder. Move it back first."
+        )
     # Stopped halfway, both versions of a file are the sender's. Neither may look like the player's work.
     for relative, stamp in files.items():
         if relative not in kept:
@@ -290,12 +294,15 @@ def builds():
             row.update(copied=True, bytes=sum(sizes))
         else:
             row["copied"] = False
+        waiting = [entry.lstat().st_size for entry in _incoming(name).rglob("*") if entry.is_file()]
+        if waiting:
+            row["unfinished_copy_bytes"] = sum(waiting)
         rows.append(row)
     return {"builds": rows}
 
 
 def _known(name):
-    if not (_base() / f"{name}.json").is_file():
+    if not (_base() / f"{name}.json").is_file() and not _incoming(name).is_dir():
         raise Refused("unknown_build", "No such build there. `playrelay builds` lists them.")
 
 

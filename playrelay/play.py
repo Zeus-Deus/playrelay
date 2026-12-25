@@ -168,7 +168,15 @@ def _files(root, excluded):
 
 def _send(device, root, plan, names):
     """Copy what differs from the build that is there, next to it. A broken copy continues next time."""
-    command = ["rsync", "-a", "-s", "--from0", "--files-from=-", "--partial-dir=.playrelay-partial"]
+    command = [
+        "rsync",
+        "-a",
+        "-s",
+        "--from0",
+        "--files-from=-",
+        "--partial-dir=.playrelay-partial",
+        "--timeout=60",
+    ]
     command += [f"--compare-dest={plan['root']}", "-e", " ".join(_SSH)]
     command += ["--rsync-path", f"flock -w {opener._PATIENCE_S} {shlex.quote(plan['lock'])} rsync"]
     try:

@@ -256,6 +256,14 @@ class Play(unittest.TestCase):
         self.assertEqual(first.returncode, 1)
         self.assertIn(b"already_open", error)
         self.assertEqual((self.there / "data/level one.pak").read_text(), "the player's")
+        # What the first sender left behind is visible and can be removed, even without a record.
+        self.assertGreater(
+            self.run_cli("builds", "--on", "sofa")[1]["builds"][0]["unfinished_copy_bytes"], 0
+        )
+        self.run_cli("builds", "--on", "sofa", "--stop", "game")
+        self.there.with_name("game.json").unlink()
+        self.assertTrue(self.run_cli("builds", "--on", "sofa", "--remove", "game")[1]["removed"])
+        self.assertFalse(self.there.with_name("game.incoming").exists())
 
     def test_only_one_copy_at_a_time(self):
         import fcntl

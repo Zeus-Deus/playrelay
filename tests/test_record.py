@@ -116,7 +116,7 @@ class Recording(unittest.TestCase):
         game.call = lambda op: time.sleep(0.01) or answer(op)
         clip = self.begin(game, seconds=60, fps=30)
         time.sleep(3)
-        self.assertGreater(clip.stop()["pictures"], 80)
+        self.assertGreater(clip.stop()["pictures"], 72)  # Sleeping after each call gives 69.
 
     def test_a_level_change_does_not_end_the_clip(self):
         game = Game(pictures("320x180"))

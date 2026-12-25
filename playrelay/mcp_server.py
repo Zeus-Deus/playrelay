@@ -19,7 +19,8 @@ from protocol.operations import denial, explain, tools_for
 _GUIDE = (
     "Play-test games with these tools. After changing gameplay, levels, UI or input, and before calling it "
     "done, run the game and perform the changed behaviour as a player. A scripted camera or automation run "
-    "is not a play-test."
+    "is not a play-test. When the user wants to play it themselves, export a finished build and open that with the "
+    "`play` command of the cli in relay_status; `--on DEVICE` opens it on another of their computers."
 )
 
 _TAKES = {

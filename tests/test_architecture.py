@@ -20,6 +20,8 @@ ALLOW = {
     "director": {"protocol", "wire", "contracts"},
     "client": {"protocol", "wire"},
     "record": {"wire"},
+    "opener": set(),
+    "play": {"wire", "opener"},
     "viewer": {"protocol", "client", "viewer", "tailnet"},
     "managed": {"client", "protocol", "record", "sessions", "version", "viewer"},
     "web": {"protocol", "wire"},
@@ -41,6 +43,7 @@ ALLOW = {
     },
     "__main__": {
         "record",
+        "play",
         "seats",
         "web",
         "tailnet",

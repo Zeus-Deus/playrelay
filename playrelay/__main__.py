@@ -131,12 +131,13 @@ def main(argv=None) -> int:
     run = commands.add_parser("run", help="build, launch and verify a trusted development project")
     # A standalone broker image contains neither engine launchers nor local operators.
     if argv[:1] != ["broker"]:
-        from playrelay import gpu, web
+        from playrelay import gpu, play, web
         from playrelay.projects import migration
 
         web.register(commands)
         migration.register(commands)
         gpu.register(commands)
+        play.register(commands)
         gpu.options(run, "gpu-")
     run.add_argument("project", type=Path, nargs="?", default=Path.cwd())
     run.add_argument("--runtime", type=Path, help="Unreal installation root, Godot executable or Cargo")
@@ -216,8 +217,14 @@ def main(argv=None) -> int:
     record.add_argument("path", type=Path, help="new .mp4 or .mkv file")
     record.add_argument("--seconds", type=int, default=60)
     record.add_argument("--fps", type=int, default=30)
-    args = parser.parse_args(argv)
+    split = argv.index("--") if argv[:1] == ["play"] and "--" in argv else len(argv)
+    args = parser.parse_args(argv[:split])
     try:
+        if args.command == "play":
+            args.arguments = argv[split + 1 :]
+            return play.play(args)
+        if args.command == "builds":
+            return play.builds(args)
         if args.command == "web":
             return web.run(args)
         if args.command == "migrate":

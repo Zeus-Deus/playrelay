@@ -65,6 +65,8 @@ To play through Hermes, call `relay_start`, then run `playrelay run ./MyGame --t
 
 Use [sessions](docs/sessions.md) to find a game to watch, [keep a browser station open](docs/running.md#keep-the-browser-open) across builds, or [save a repeatable test](docs/scenarios.md). [Sharing a GPU?](docs/sessions.md#sharing-a-gpu-on-linux) Rendered launches queue by default on Linux; `playrelay gpu --status` shows occupancy. Headless checks bypass the queue.
 
+**Want to play it yourself?** Tell your agent "let me play it", and add "on DEVICE" if you're at another of your computers. The agent exports the game where it develops it, and `playrelay play` opens that build on your screen. Your saves stay with you, and the agent's work isn't touched. Between computers it needs Linux, `rsync` and SSH access, for example over Tailscale. [Playing a build →](docs/play.md)
+
 **Want a video?** Ask your agent to record a clip. `relay_record` saves what the player sees as a normal, small video while it plays. It needs `ffmpeg` 5.1 or newer and a game that shows a picture. [Recording →](docs/media.md#record-a-clip)
 
 **Hearing your agent's game?** PlayRelay's viewer is already silent for you when an agent opens it in an automated Chromium browser; [the agent still gets the sound](docs/station.md#hear-the-game). If the game has its own web page, start the agent's browser with `--mute-audio`. Your own browser isn't affected. In Hermes, this replaces any browser flags you already set:
@@ -99,6 +101,7 @@ Tested on Linux with Unreal 5.9.0, Godot 4.8 and Bevy 0.20.1. The managed player
 | Reproduce and correct an interaction | [Simulation lab](integration/lab.py) · [Fresh-process check](integration/regression.py) | Signal Garden only: compare a recorded failure with a rule change, then verify the result in play. |
 | Scale a test | [Parallel workers](integration/parallel.py) · [MCP campaign](integration/campaign.py) | Separate Unreal processes and tickets. Speed changes affect fixed game steps, not all of Unreal. |
 | Play from another device | [Station](docs/station.md#open-it-on-another-device) · [Tailscale test](integration/tailnet.py) · [SSH test](integration/tunnel.py) | One private link for your own Tailscale devices, or an SSH tunnel. JPEG stream, opt-in Unreal audio. No public service or WAN performance claim. |
+| Play a finished build yourself | [Playing a build](docs/play.md) · [Contract test](tests/test_play.py) | Opens an exported game on this or another Linux computer over SSH. No broker or stream. Windows and macOS are not supported. |
 | Route to an unseen goal | [Pilotage](integration/pursuit.py) | Observed routes, three lights and a gate. Bounded decisions, not a general pathfinder. |
 | Record a playtest | [Diagnostics](docs/diagnostics.md) | Private inspector samples and classified log warnings. Not a player tool. |
 | Ship without the bridge | [Retail test](integration/retail.py) · [Depot staging](integration/depot.py) | Linux Shipping build and offline SteamPipe preview preparation, not a Steam release. |

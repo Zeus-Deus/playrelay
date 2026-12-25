@@ -126,7 +126,9 @@ LIFECYCLE = {
         True,
     ),
     "start": _tool(
-        "Start here to play-test a change as a player. Opens your own private seat and returns its name: pass seat to "
+        "Start here to play-test a change as a player. If the user wants to play it themselves, don't start a seat: export a "
+        "finished build and run this installation's cli with `play BUILD`, plus `--on DEVICE` for another of their "
+        "computers. Otherwise this opens your own private seat and returns its name: pass seat to "
         "every later relay call, because other chats play their own games here. Pass seat to start to reuse yours. For a trusted, initialized project, a coding agent "
         "can launch with this installation's CLI; use the cli field from relay_status rather than an unrelated "
         "playrelay on PATH, then run `run PROJECT --ticket PATH`. Managed adapters sync on launch. "

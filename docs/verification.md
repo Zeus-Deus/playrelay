@@ -2,6 +2,14 @@
 
 These are local results on Linux x86-64, not hosted CI results. Run the [build steps](running.md) first. Use a new private `RUN` directory for each batch. Run the native keyboard check in a private desktop, not against another person's active window.
 
+## Forgotten games and sharper clips · 0.8.1
+
+- `python -B -m integration.unused "$LATCH" --runtime "$UE" --out "$RUN"` left a rendered Unreal 5.9.0 game open in a private queue with one slot and a 60-second limit. It stayed open for 95 unused seconds while nobody waited. When another job queued, the game closed cleanly, the job started after 50 seconds, and the chat's next status said why. The default limit of 30 minutes was not waited out.
+- `tests/test_seats.py` covers a person at the game's own keyboard, a chat that still reads its game, other chats that only look, and jobs that pass through the queue without waiting.
+- `integration.clip` recorded the same fixture at 1600x900 with `--size`: 9.6 seconds took 4.9 MB, 261 times less than raw, at 23 pictures a second on a graphics card shared with other games.
+- The recorder's settings were compared on three 8-second lossless game films at 1440x810, after the same JPEG step the game uses. VMAF rose from 91.5, 93.2 and 95.3 to 94.0, 97.5 and 98.7. Files grew from 9, 20 and 36 MB a minute to 20, 50 and 75.
+- Not tested: closing a game in the Compose broker, and Godot or Bevy games with a waiting job.
+
 ## Play a finished build · 0.8.0
 
 - One command on a laptop sent a 2.8 GB Unreal 5.9.0 Shipping build to a second Linux computer over SSH on a wired gigabit network and opened it there, full screen at the monitor's own 2560×1440. It took 52 seconds, 25 of them watching that the game stayed open. A capture of the window showed the game's main menu. The build had been exported on the laptop earlier the same day.

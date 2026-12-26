@@ -17,10 +17,11 @@ from protocol.operations import tools_for
 
 
 @asynccontextmanager
-async def connect(*flags):
+async def connect(*flags, env=None):
     params = StdioServerParameters(
         command=sys.executable,
         args=["-B", "-m", "playrelay", "manage", *flags],
+        env=env,  # Added to the few variables an MCP client passes on by itself.
     )
     async with stdio_client(params) as streams:
         async with ClientSession(*streams, read_timeout_seconds=timedelta(seconds=90)) as session:

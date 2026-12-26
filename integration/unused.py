@@ -19,7 +19,7 @@ async def main(options):
     idle = options.idle
     with TemporaryDirectory() as queue:
         os.environ["PLAYRELAY_GPU_DIR"] = queue  # Never the queue of the person running this check.
-        async with connect("--idle-release", str(idle)) as session:
+        async with connect("--idle-release", str(idle), env={"PLAYRELAY_GPU_DIR": queue}) as session:
             ticket = (await call(session, "start"))["adapter_ticket"]
             with (options.out / "run.log").open("xb") as log:
                 game = await asyncio.create_subprocess_exec(

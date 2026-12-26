@@ -28,7 +28,7 @@ Coordination uses short directory locks and per-job files in the same private `X
 
 A running game keeps its GPU memory and RAM even when no one plays, and a chat can end without stopping its game. So the MCP host closes a game from `relay_start` when **all** of these are true:
 
-- another job waits in the [render queue](#sharing-a-gpu-on-linux);
+- another job has waited in the [render queue](#sharing-a-gpu-on-linux) for 30 to 60 seconds. With a queue folder of your own (`PLAYRELAY_GPU_DIR`), set the variable in the MCP server's `env` too, or the host can't see the queue;
 - nobody has played or watched the game for 30 minutes;
 - its own chat has not used the seat in any call for 30 minutes. Reading the game with `observe` counts; `relay_status` doesn't, because any chat may check that.
 

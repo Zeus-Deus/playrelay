@@ -167,7 +167,8 @@ class Seats:
         while not self._ended.wait(_TEND_S):
             with suppress(RelayError, OSError, subprocess.SubprocessError):
                 # Every job passes through the queue. Only one that is still there next time is stuck.
-                before, waited = waited, bool(gpu.status()["waiting"])
+                before, waited = waited, False
+                waited = bool(gpu.status()["waiting"])
                 if before and waited:
                     self._release_one()
 

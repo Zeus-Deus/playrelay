@@ -117,7 +117,8 @@ async def lifecycle(*flags):
             raise AssertionError("invalid stop took effect")
         if (await call(session, "stop", seat=first["seat"]))["running"] or ticket.parent.exists():
             raise AssertionError("stop leaked session")
-        await call(session, "stop", seat=first["seat"], error="unknown_seat")
+        if (await call(session, "stop", seat=first["seat"]))["running"]:
+            raise AssertionError("a closed seat runs")
         if await call(session, "status") != before:
             raise AssertionError("a closed seat is still listed")
         if flags and containers(project):

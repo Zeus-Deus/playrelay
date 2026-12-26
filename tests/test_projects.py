@@ -302,6 +302,16 @@ class Projects(unittest.TestCase):
             with self.assertRaises(RelayError):
                 plan(detect(self.ue), {"mode": "extension"}, opts, "adapter.json")
             opts.capture_fps = None
+            self.assertIn("-ResX=1280", flags)
+            opts.size = "1920x1080"
+            sized = plan(detect(self.ue), {"mode": "extension"}, opts, "adapter.json").game
+            self.assertIn("-ResX=1920", sized)
+            self.assertIn("-ResY=1080", sized)
+            for wrong in ("1920", "1920x1080 -exec", "0x0", "99999x99999", "100x100"):
+                opts.size = wrong
+                with self.assertRaises(RelayError):
+                    plan(detect(self.ue), {"mode": "extension"}, opts, "adapter.json")
+            opts.size = None
             self.assertIn("-PlayRelayAudio", flags)
             self.assertIn("-RenderOffscreen", flags)
             self.assertNotIn("-nosound", flags)

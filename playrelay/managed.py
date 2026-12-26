@@ -20,6 +20,7 @@ from playrelay import sessions, viewer
 from playrelay.client import Client, RelayError
 from playrelay.record import MAX_FPS, MAX_SECONDS, SUFFIXES, Recording
 from playrelay.version import RELEASE
+from playrelay.wire import in_use
 from protocol.operations import ROLES
 
 
@@ -142,7 +143,8 @@ LIFECYCLE = {
     ),
     "stop": _tool(
         "Call with your seat when play-testing is finished, so an unused game does not keep holding memory. Disconnects "
-        "the game and retires this server's broker and tickets. The game may exit on disconnect."
+        "the game and retires this server's broker and tickets. The game may exit on disconnect. A game its chat leaves "
+        "unused for 30 minutes is closed this way when other jobs wait for the graphics card."
     ),
     "record": _tool(
         "Save what the player sees as a small, compressed video. Returns at once and records in the "
@@ -440,6 +442,18 @@ class ManagedPlayer:
             # If the seat closes meanwhile, its broker is gone and the clip ends by itself.
             self._clip = Recording(client.call, **options)
             return self._clip.facts()
+
+    def unused(self, limit):
+        """Seconds since anyone played or watched, 0 while in use, None without a game that answers."""
+        publication = self._publication
+        if publication is None:
+            return None
+        try:
+            idle = publication.spectator.call("presence")["idle_s"]
+            # A keyboard at the game itself never reaches the broker. Only the game knows.
+            return 0 if idle >= limit and in_use(publication.spectator.call("observe")) else idle
+        except RelayError:
+            return None
 
     def _presence(self, status):
         if self._publication is None:

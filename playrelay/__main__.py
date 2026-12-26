@@ -161,6 +161,11 @@ def main(argv=None) -> int:
         "--capture-fps", type=int, help="cap Unreal video capture (2–60); does not cap simulation"
     )
     run.add_argument(
+        "--size",
+        metavar="WIDTHxHEIGHT",
+        help="Unreal picture size with --render or --window (default 1280x720)",
+    )
+    run.add_argument(
         "--first-person", action="store_true", help="enable first-person input on the Unreal pawn"
     )
     broker = run.add_mutually_exclusive_group()
@@ -190,6 +195,13 @@ def main(argv=None) -> int:
     manage.add_argument("--expect-version", help="require a matching installed plugin and host")
     manage.add_argument(
         "--compose", action="store_true", help="use local Linux Docker Compose for the broker"
+    )
+    manage.add_argument(
+        "--idle-release",
+        type=int,
+        default=1800,
+        metavar="SECONDS",
+        help="close a game its chat left unused this long while other render jobs wait (default 1800; 0 never)",
     )
     for name, help_text in [
         ("tools", "list a role's operations and schemas"),
@@ -235,9 +247,10 @@ def main(argv=None) -> int:
             print(json.dumps({"links": tailnet.links()}, indent=2))
             return 0
         if args.command == "gpu":
+            from playrelay import sessions
             from playrelay.projects import unreal_cache
 
-            return gpu.run(args, environment=unreal_cache.environment)
+            return gpu.run(args, environment=unreal_cache.environment, unused=sessions.unused)
         if args.command == "record":
             from playrelay.record import Recording
 
@@ -314,7 +327,11 @@ def main(argv=None) -> int:
 
             if args.expect_version is not None and args.expect_version != RELEASE:
                 raise RelayError("host_stale", "Reload the PlayRelay MCP connection after updating.")
-            client = Seats(compose=args.compose)
+            if args.idle_release and not 60 <= args.idle_release <= 604800:
+                raise RelayError(
+                    "invalid_arguments", "--idle-release must be 0 or between 60 seconds and 7 days."
+                )
+            client = Seats(compose=args.compose, idle_release=args.idle_release)
         else:
             if args.command == "view" and args.ticket.name == "adapter.json":
                 raise RelayError(

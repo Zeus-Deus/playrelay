@@ -26,7 +26,15 @@ Coordination uses short directory locks and per-job files in the same private `X
 
 ## Release a game nobody uses
 
-A running game keeps its GPU memory and RAM even when no one plays. By default PlayRelay never closes it for you. Choose a limit when you start one:
+A running game keeps its GPU memory and RAM even when no one plays, and a chat can end without stopping its game. So the MCP host closes a game from `relay_start` when **all** of these are true:
+
+- another job waits in the [render queue](#sharing-a-gpu-on-linux);
+- nobody has played or watched the game for 30 minutes;
+- its own chat has not named the seat in any call for 30 minutes, not even to look.
+
+Closing works like `relay_stop`: the game exits if it does so on disconnect, as every game under `playrelay run` does. The chat's next call says why its seat closed. Add `--idle-release SECONDS` to the `manage` arguments for another limit, or `0` for never. Someone who only looks at a local game window, without touching it, is not seen. Games opened with [`playrelay play`](play.md), standalone brokers and games without a seat are never closed this way. A waiting job lists what it can see of them as `unused_games`.
+
+Choose a stricter limit when you start a game yourself:
 
 ```sh
 playrelay run ./MyGame --render --ticket "$TICKET" --idle-exit 1800   # stop this game after 30 unused minutes

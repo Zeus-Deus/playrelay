@@ -71,6 +71,21 @@ class Recording(unittest.TestCase):
         self.assertEqual(stream["pix_fmt"], "yuv420p")
         self.assertLessEqual(stream["level"], 42, "phones cannot play this")
 
+    def test_a_clip_can_be_cut_without_encoding_it_again(self):
+        clip = self.begin(Game(pictures("320x180")), seconds=5)
+        clip.wait(12)
+        raw = subprocess.check_output(
+            ["ffprobe", "-v", "error", "-skip_frame", "nokey", "-show_entries", "frame=pts_time"]
+            + ["-of", "csv=p=0", self.path],
+            text=True,
+        )
+        starts = [float(line.strip(",")) for line in raw.split()]
+        self.assertGreaterEqual(len(starts), 2)
+        self.assertLess(max(b - a for a, b in zip(starts, starts[1:], strict=False)), 2.5)
+        self.assertAlmostEqual(
+            clip.facts()["fps"], clip.facts()["pictures"] / clip.facts()["seconds"], delta=1
+        )
+
     def test_stop_finishes_a_playable_file(self):
         clip = self.begin(Game(pictures("320x180")), seconds=60)
         time.sleep(1)

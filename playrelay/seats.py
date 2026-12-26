@@ -1,16 +1,22 @@
 """One private seat per chat, although every chat of an agent host shares this MCP process."""
 
 import secrets
+import subprocess
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 
+from playrelay import gpu
 from playrelay.client import RelayError
 from playrelay.managed import LIFECYCLE, ManagedPlayer
 from protocol.operations import valid_name
 
 LIMIT = 8
 UNUSED_S = 3600  # At the limit, a seat without a game that nobody touched this long may be reclaimed.
+IDLE_RELEASE_S = 1800
+_TEND_S = 30
+_STOPPED = "It was stopped with relay_stop."
 
 
 class _Seat:
@@ -23,8 +29,12 @@ class _Seat:
 class Seats:
     role = "player"
 
-    def __init__(self, *, compose=False):
+    def __init__(self, *, compose=False, idle_release=IDLE_RELEASE_S):
         self._compose = compose
+        self._idle_release = idle_release
+        self._ended = threading.Event()
+        self._tender: threading.Thread | None = None
+        self._past: dict[str, str] = {}  # Why the latest closed seats are closed.
         self._lock = threading.Lock()
         self._seats: dict[str, _Seat] = {}
         self._closed = False
@@ -35,13 +45,17 @@ class Seats:
             raise RelayError("invalid_arguments", "seat: use the value returned by relay_start")
         if op == "start":
             return self._start(seat, args)
+        if op in ("status", "stop") and not args and (reason := self._closed_seat(seat)):
+            following = "This seat is closed. Call relay_start for a new one."
+            return {"seat": seat, **self._none.call("status"), "closed": reason, "next": following}
         name, found = self._find(op, seat, controls="lease" in args or op in ("stop", "record"))
         if found is None:
             result = self._none.call(op, **args)
             if op == "status" and (listed := self._list()):
                 result.update(seats=listed, next="Pass your own seat. Call relay_start for a new one.")
             return result
-        found.used = time.monotonic()
+        if seat is not None:  # Another chat looking around is no sign that the owner is still there.
+            found.used = time.monotonic()
         result = self._stop(name, found, args) if op == "stop" else found.player.call(op, **args)
         if op == "status" and seat is None:
             result["next"] = "If this seat is yours, pass it. Otherwise call relay_start for your own."
@@ -57,9 +71,10 @@ class Seats:
         if seat in seats:
             return seat, seats[seat]
         if seat is not None:
-            raise RelayError(
-                "unknown_seat", "That seat is closed. Call relay_start.", details={"seats": self._list()}
+            message = " ".join(
+                filter(None, ("That seat is closed.", self._past.get(seat), "Call relay_start."))
             )
+            raise RelayError("unknown_seat", message, details={"seats": self._list()})
         # Another chat may own the only seat. Reading it is harmless. Playing or stopping it is not.
         if len(seats) == 1 and not controls:
             return next(iter(seats.items()))
@@ -71,14 +86,23 @@ class Seats:
             details={"seats": self._list()},
         )
 
+    def _closed_seat(self, name):
+        with self._lock:
+            return None if self._closed or name in self._seats else self._past.get(name)
+
     def _registered(self, name, seat):
         with self._lock:
             return self._seats.get(name) is seat
 
-    def _remove(self, name, seat):
+    def _remove(self, name, seat, reason=None):
         with self._lock:
             if self._seats.get(name) is seat:
                 del self._seats[name]
+                if reason:
+                    self._past.pop(name, None)
+                    self._past[name] = reason
+                    while len(self._past) > 256:
+                        del self._past[next(iter(self._past))]
 
     def _claim(self, name):
         with self._lock:
@@ -111,7 +135,9 @@ class Seats:
                     continue
                 seat.used = time.monotonic()
                 try:
-                    return {"seat": name, **seat.player.call("start", **args)}
+                    started = {"seat": name, **seat.player.call("start", **args)}
+                    self._tend()
+                    return started
                 except BaseException:
                     if not seat.player.running:
                         self._remove(name, seat)
@@ -122,9 +148,42 @@ class Seats:
             if not self._registered(name, seat):
                 raise RelayError("unknown_seat", "That seat is closed. Call relay_start.")
             result = seat.player.call("stop", **args)
-            self._remove(name, seat)
+            self._remove(name, seat, _STOPPED)
             seat.player.close()
             return result
+
+    def _tend(self):
+        with self._lock:
+            if self._idle_release and not self._tender and not self._closed:
+                self._tender = threading.Thread(target=self._release_unused, daemon=True)
+                self._tender.start()
+
+    def _release_unused(self):
+        """A chat can end without stopping its game. Then nobody else would ever free its place."""
+        while not self._ended.wait(_TEND_S):
+            with suppress(RelayError, OSError, subprocess.SubprocessError):
+                if gpu.status()["waiting"]:
+                    self._release_one()
+
+    def _release_one(self):
+        with self._lock:
+            seats = sorted(self._seats.items(), key=lambda item: item[1].used)
+        for name, seat in seats:
+            if time.monotonic() - seat.used < self._idle_release:
+                return
+            idle = seat.player.unused(self._idle_release)
+            if idle == 0:
+                seat.used = time.monotonic()
+            if not idle or idle < self._idle_release or not seat.turn.acquire(blocking=False):
+                continue
+            try:
+                if self._registered(name, seat) and time.monotonic() - seat.used >= self._idle_release:
+                    reason = f"Its game was unused for {idle // 60} minutes while other jobs waited, so it was closed."
+                    self._remove(name, seat, reason)
+                    seat.player.close()
+                    return  # The next job may need no more than this.
+            finally:
+                seat.turn.release()
 
     def _reclaim(self):
         """Close the longest unused seat that has no game. Never closes a running game."""
@@ -137,7 +196,7 @@ class Seats:
                 continue
             try:
                 if self._registered(name, seat):
-                    self._remove(name, seat)
+                    self._remove(name, seat, "Its place was needed and it had no game.")
                     seat.player.close()
                     return True
             finally:
@@ -167,6 +226,7 @@ class Seats:
     def close(self):
         with self._lock:
             self._closed = True
+            self._ended.set()
             players = [*(seat.player for seat in self._seats.values()), self._none]
             self._seats.clear()
         for player in players:

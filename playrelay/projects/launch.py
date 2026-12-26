@@ -81,6 +81,9 @@ def _editor(project, runtime, skip):
     ]
 
 
+_SIZE = re.compile(r"(\d{3,4})x(\d{3,4})", re.ASCII)
+
+
 def validate_mode(project, options):
     capture = getattr(options, "capture_fps", None)
     if capture is not None and (
@@ -88,6 +91,17 @@ def validate_mode(project, options):
     ):
         raise RelayError(
             "invalid_arguments", "--capture-fps requires Unreal video and a rate from 2 to 60."
+        )
+    size = getattr(options, "size", None)
+    if size is not None and (
+        project.engine != "unreal"
+        or not (options.render or options.window)
+        or not (found := _SIZE.fullmatch(size))
+        or not all(320 <= int(side) <= 7680 for side in found.groups())
+    ):
+        raise RelayError(
+            "invalid_arguments",
+            "--size requires Unreal video and a size such as 1920x1080 (320 to 7680 a side).",
         )
     audio = getattr(options, "audio", False)
     first_person = getattr(options, "first_person", False)
@@ -131,7 +145,8 @@ def plan(project, config, options, ticket):
         if getattr(options, "diagnostics", None):
             command.extend(["-stdout", "-FullStdOutLogOutput"])
         if options.window or options.render:
-            command += ["-windowed", "-ResX=1280", "-ResY=720", "-PlayRelayVideo"]
+            width, height = (getattr(options, "size", None) or "1280x720").split("x")
+            command += ["-windowed", f"-ResX={width}", f"-ResY={height}", "-PlayRelayVideo"]
             if capture is not None:
                 command.append(f"-PlayRelayCaptureFPS={capture}")
         if not options.window:

@@ -267,6 +267,19 @@ def catalog():
     return {"sessions": rows}
 
 
+def unused(least=900):
+    """Running games nobody has played or watched for a while. Names no project and closes nothing."""
+    try:
+        rows = catalog()["sessions"]
+    except (OSError, RelayError):
+        return []
+    return [
+        {"label": row["label"], "unused_min": row["idle_s"] // 60}
+        for row in rows
+        if row.get("idle_s", 0) >= least
+    ]
+
+
 class Spectator:
     """Viewer adapter pinned to one owner process and broker generation."""
 

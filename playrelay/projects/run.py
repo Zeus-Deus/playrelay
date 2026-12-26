@@ -14,7 +14,7 @@ from contextlib import ExitStack, contextmanager, suppress
 from io import BytesIO
 from pathlib import Path
 
-from playrelay import gpu
+from playrelay import gpu, sessions
 from playrelay.child import bound
 from playrelay.client import Client, RelayError
 from playrelay.contracts import verify_extensions
@@ -282,7 +282,7 @@ def launch(options, ready):
                     _borrow(options.ticket, probe)
             if options.check:
                 _decoder()
-            slot = stack.enter_context(gpu.reserve(options))
+            slot = stack.enter_context(gpu.reserve(options, sessions.unused))
             project = detect(options.project)
         lease = stack.enter_context(exclusive(project))
         recover(project, dry_run=options.no_build)

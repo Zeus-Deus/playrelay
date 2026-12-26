@@ -24,9 +24,12 @@ _CLOSE_S = 30
 _INPUT = f"-use_wallclock_as_timestamps 1 -f image2pipe -framerate {MAX_FPS} -c:v mjpeg -i -".split()
 # Pictures arrive as JPEG. Video players expect even sizes and HD colours.
 _FILTER = "scale=ceil(iw/2)*2:ceil(ih/2)*2:in_color_matrix=bt601:out_color_matrix=bt709:out_range=tv"
+# The result is often encoded again for sharing, and the first loss stays. 19 looks much better than the
+# usual 23 for about twice the size. A complete picture every two seconds allows cuts without encoding.
 # Reordered pictures (B-frames) would make a file that ends in a long still look too short to players.
 _OUTPUT = (
-    "-fps_mode vfr -c:v libx264 -preset veryfast -bf 0 -pix_fmt yuv420p "
+    "-fps_mode vfr -c:v libx264 -preset veryfast -crf 19 -bf 0 -pix_fmt yuv420p "
+    "-force_key_frames expr:gte(t,n_forced*2) "
     "-colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv"
 ).split()
 
@@ -161,6 +164,7 @@ class Recording:
             "path": str(self.path),
             "seconds": round(self._length, 1),
             "pictures": self._pictures,
+            "fps": round(self._pictures / self._length, 1) if self._length else 0,
         }
         if self._blind:
             facts["without_picture_s"] = round(self._blind, 1)

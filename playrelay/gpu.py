@@ -208,7 +208,7 @@ def _ram_needed(floor, total, settling):
     return min(min(16384, total // 4) * (1 + settling), total // 2) if floor is None else floor
 
 
-def _wait(directory, name, args, start):
+def _wait(directory, name, args, start, unused=lambda: []):
     deadline = start + args.wait
     previous = None
     last_notice = start
@@ -285,6 +285,10 @@ def _wait(directory, name, args, start):
             "timeout_s": args.wait,
             "eta_s": None,
         }
+        announce = previous != (position, reason) or now - last_notice >= 10
+        if (now >= deadline or announce) and (forgotten := unused()):
+            # Not this job's to close, but its chat can tell the user what is in the way.
+            notice["unused_games"] = forgotten
         if now >= deadline:
             message = "No job started. Retry later or increase the queue wait."
             if reason == "memory":
@@ -305,7 +309,7 @@ def _wait(directory, name, args, start):
             elif reason == "unreadable":
                 message = "No job started: the graphics card did not answer. Retry later or wait longer."
             raise RelayError("gpu_timeout", message, notice)
-        if previous != (position, reason) or now - last_notice >= 10:
+        if announce:
             print(json.dumps(notice), file=sys.stderr, flush=True)
             previous = position, reason
             last_notice = now
@@ -334,7 +338,7 @@ class Slot:
 
 
 @contextmanager
-def reserve(args):
+def reserve(args, unused=lambda: []):
     floors = (args.min_free_mib or 0, getattr(args, "min_free_ram_mib", None) or 0)
     if not (1 <= args.slots <= 64 and 0 <= args.wait <= 86400 and all(0 <= f <= 1048576 for f in floors)):
         raise RelayError(
@@ -353,7 +357,7 @@ def reserve(args):
                 name = f"w-{order:020}-{secrets.token_hex(12)}-{args.slots}"
                 fd = os.open(name, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600, dir_fd=directory)
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            yield Slot(directory, _wait(directory, name, args, start), fd)
+            yield Slot(directory, _wait(directory, name, args, start, unused), fd)
         finally:
             if fd is not None:
                 fcntl.flock(fd, fcntl.LOCK_UN)
@@ -368,13 +372,13 @@ def status():
         return {"running": 0, "waiting": 0, "limit": None}
 
 
-def run(args, environment=lambda owner: {}):
+def run(args, environment=lambda owner: {}, unused=lambda: []):
     if args.status and not args.job:
         print(json.dumps(status()))
         return 0
     if args.status or len(args.job) < 2 or args.job[0] != "--":
         raise RelayError("invalid_arguments", "Use gpu --status or gpu [options] -- COMMAND ...")
-    with reserve(args) as slot:
+    with reserve(args, unused) as slot:
         # Asked after the queue, because the answer can change during a long wait. It can take a while,
         # so the job counts as starting until then.
         os.environ.update(environment(os.getpid()))

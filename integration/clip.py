@@ -59,6 +59,8 @@ async def main(options):
                     "--no-build",
                     "--render",
                     "--first-person",
+                    "--size",
+                    "1600x900",
                     "--startup",
                     "280",
                 ),
@@ -99,6 +101,8 @@ async def main(options):
                 "ticks_while_recording": busy,
             }
             print(json.dumps(report))
+            if (video["width"], video["height"]) != (1600, 900):
+                raise AssertionError("the picture does not have the asked size")
             if done["ended"] != "stopped" or abs(video["seconds"] - done["seconds"]) > 0.3:
                 raise AssertionError("the clip does not keep real time")
             if done.get("without_picture_s", 0) > 1 or report["picture_change"] < 2:

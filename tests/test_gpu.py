@@ -132,6 +132,21 @@ class Admission(unittest.TestCase):
             self.assertEqual(reads.call_count, len(answers))
             self.assertEqual(json.loads(notices.getvalue().splitlines()[0])["reason"], "unreadable")
 
+    def test_a_waiting_job_names_the_games_nobody_uses(self):
+        args = Namespace(slots=1, wait=1, min_free_mib=0, min_free_ram_mib=0, memory_flag="")
+        first = self.start("--slots", "1")
+        self.assertEqual(self.line(first.stdout), "ready")
+        forgotten = [{"label": "player-1a2b3c4d", "unused_min": 45}]
+        with (
+            patch.dict(os.environ, self.env),
+            redirect_stderr(StringIO()) as notices,
+            self.assertRaises(RelayError) as error,
+            gpu.reserve(args, unused=lambda: forgotten),
+        ):
+            self.fail("started without a slot")
+        self.assertEqual(json.loads(notices.getvalue().splitlines()[0])["unused_games"], forgotten)
+        self.assertEqual(error.exception.details["unused_games"], forgotten)
+
     def test_a_missing_card_is_reported_soon_even_with_a_long_wait(self):
         args = Namespace(slots=2, wait=3600, min_free_mib=1000, min_free_ram_mib=0, memory_flag="")
         refused = subprocess.CalledProcessError(9, "nvidia-smi")

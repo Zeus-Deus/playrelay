@@ -144,7 +144,7 @@ LIFECYCLE = {
     "stop": _tool(
         "Call with your seat when play-testing is finished, so an unused game does not keep holding memory. Disconnects "
         "the game and retires this server's broker and tickets. The game may exit on disconnect. A game its chat leaves "
-        "unused for 30 minutes is closed this way when other jobs wait for the graphics card."
+        "unused, by default for 30 minutes, is closed this way when other jobs wait for the graphics card."
     ),
     "record": _tool(
         "Save what the player sees as a small, compressed video. Returns at once and records in the "

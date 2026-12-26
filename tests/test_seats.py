@@ -1,5 +1,6 @@
 """Chats that share one MCP process must never share or stop each other's game."""
 
+import itertools
 import json
 import os
 import socket
@@ -243,11 +244,18 @@ class UnusedGames(unittest.TestCase):
             self.assertFalse(game.gone.wait(0.5))
         self.assertTrue(game.gone.wait(8))
 
+    def test_a_job_that_only_passes_through_the_queue_closes_nothing(self):
+        looks = itertools.cycle((1, 0))  # A different job each time, gone at the next look.
+        with patch("playrelay.gpu.status", lambda: {"running": 1, "limit": 2, "waiting": next(looks)}):
+            _, game = self.open(idle=1)
+            self.assertFalse(game.gone.wait(4))
+
     def test_another_chat_looking_around_does_not_count(self):
-        _, game = self.open(idle=2)
+        seat, game = self.open(idle=2)
         end = time.monotonic() + 8
         while not game.gone.is_set() and time.monotonic() < end:
             self.seats.call("status")
+            self.seats.call("status", seat=seat)  # It may look up every seat to find the one in its way.
             time.sleep(0.2)
         self.assertTrue(game.gone.is_set())
 

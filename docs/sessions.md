@@ -30,9 +30,9 @@ A running game keeps its GPU memory and RAM even when no one plays, and a chat c
 
 - another job waits in the [render queue](#sharing-a-gpu-on-linux);
 - nobody has played or watched the game for 30 minutes;
-- its own chat has not named the seat in any call for 30 minutes, not even to look.
+- its own chat has not used the seat in any call for 30 minutes. Reading the game with `observe` counts; `relay_status` doesn't, because any chat may check that.
 
-Closing works like `relay_stop`: the game exits if it does so on disconnect, as every game under `playrelay run` does. The chat's next call says why its seat closed. Add `--idle-release SECONDS` to the `manage` arguments for another limit, or `0` for never. Someone who only looks at a local game window, without touching it, is not seen. Games opened with [`playrelay play`](play.md), standalone brokers and games without a seat are never closed this way. A waiting job lists what it can see of them as `unused_games`.
+Closing works like `relay_stop`: the game exits if it does so on disconnect, as every game under `playrelay run` does. `relay_status` and other calls with that seat then say why it closed; `relay_start` simply opens it again. Add `--idle-release SECONDS` to the `manage` arguments for another limit, or `0` for never. Someone who only looks at a local game window, without touching it, is not seen. Games opened with [`playrelay play`](play.md), standalone brokers and games without a seat are never closed this way. While a job waits, its notices list seats unused for 15 minutes or more as `unused_games`, so an agent can tell you what is in the way. That list can't see someone playing at a game's own keyboard; closing a game does check that first.
 
 Choose a stricter limit when you start a game yourself:
 

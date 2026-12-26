@@ -24,6 +24,7 @@ class _Seat:
         self.player = ManagedPlayer(compose=compose)
         self.turn = threading.Lock()  # One start or stop at a time. Taken before the registry lock.
         self.used = time.monotonic()
+        self.needed = self.used  # Without mere status checks. Any waiting chat may make those.
 
 
 class Seats:
@@ -56,6 +57,8 @@ class Seats:
             return result
         if seat is not None:  # Another chat looking around is no sign that the owner is still there.
             found.used = time.monotonic()
+            if op != "status":
+                found.needed = found.used
         result = self._stop(name, found, args) if op == "stop" else found.player.call(op, **args)
         if op == "status" and seat is None:
             result["next"] = "If this seat is yours, pass it. Otherwise call relay_start for your own."
@@ -133,7 +136,7 @@ class Seats:
                 # A stop may have closed this seat while we waited for it.
                 if not self._registered(name, seat):
                     continue
-                seat.used = time.monotonic()
+                seat.used = seat.needed = time.monotonic()
                 try:
                     started = {"seat": name, **seat.player.call("start", **args)}
                     self._tend()
@@ -160,24 +163,27 @@ class Seats:
 
     def _release_unused(self):
         """A chat can end without stopping its game. Then nobody else would ever free its place."""
+        waited = False
         while not self._ended.wait(_TEND_S):
             with suppress(RelayError, OSError, subprocess.SubprocessError):
-                if gpu.status()["waiting"]:
+                # Every job passes through the queue. Only one that is still there next time is stuck.
+                before, waited = waited, bool(gpu.status()["waiting"])
+                if before and waited:
                     self._release_one()
 
     def _release_one(self):
         with self._lock:
-            seats = sorted(self._seats.items(), key=lambda item: item[1].used)
+            seats = sorted(self._seats.items(), key=lambda item: item[1].needed)
         for name, seat in seats:
-            if time.monotonic() - seat.used < self._idle_release:
+            if time.monotonic() - seat.needed < self._idle_release:
                 return
             idle = seat.player.unused(self._idle_release)
             if idle == 0:
-                seat.used = time.monotonic()
+                seat.needed = time.monotonic()
             if not idle or idle < self._idle_release or not seat.turn.acquire(blocking=False):
                 continue
             try:
-                if self._registered(name, seat) and time.monotonic() - seat.used >= self._idle_release:
+                if self._registered(name, seat) and time.monotonic() - seat.needed >= self._idle_release:
                     reason = f"Its game was unused for {idle // 60} minutes while other jobs waited, so it was closed."
                     self._remove(name, seat, reason)
                     seat.player.close()

@@ -271,7 +271,11 @@ def unused(least=900):
     """Running games nobody has played or watched for a while. Names no project and closes nothing."""
     try:
         rows = catalog()["sessions"]
-    except (OSError, RelayError):
+    except (
+        OSError,
+        RelayError,
+        RuntimeError,
+    ):  # No home folder, for example. Advice must never cost a job its place.
         return []
     return [
         {"label": row["label"], "unused_min": row["idle_s"] // 60}

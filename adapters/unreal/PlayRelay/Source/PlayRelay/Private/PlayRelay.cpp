@@ -95,6 +95,7 @@ public:
     uint8 Pending = 0;
     FHumanInput Human;
     FSteer Steer;
+    FHands Hands;
     uint16 PendingAux = 0;
     double Expires = 0;
     bool bWaitForRelease = false;
@@ -108,6 +109,7 @@ public:
         Human = {};
         Steer.Stop();
         Steer.Forget();
+        Hands.LetGo();
     }
 
     void Handoff(EDriver Next)
@@ -152,13 +154,16 @@ public:
         {
             FHumanInput Look;
             Input |= Steer.Step(World, FEase(Rate), Look, Steered);
-            World.HumanInput(Look);
+            if (World.SupportsFirstPerson())
+                World.HumanInput(Look);
         }
+        Hands.Hold(Steer.Keys());
         if (Driver == EDriver::Remote && World.SupportsFirstPerson())
             World.HumanInput({Human.DX, Human.DY, static_cast<uint16>(Human.Aux | PendingAux)});
         Human.DX = Human.DY = PendingAux = 0;
         Events.Append(Tick, World.Step(Input));
         Events.Append(Tick, Steered);
+        Events.Append(Tick, Hands.Step());
         if (Lab)
             Lab->OnStep(Input);
         Pending = 0;
@@ -206,7 +211,10 @@ public:
         if (!Reason.IsEmpty())
             return Error(Reason);
         if (Op == TEXT("record"))
+        {
             Events.Append(Tick, Steer.End(TEXT("interrupted"))); // A tape holds buttons, not view motion.
+            Hands.LetGo();
+        }
         if (Op == TEXT("branch") || Op == TEXT("replay"))
             return nullptr;
         if (Op == TEXT("restore"))
@@ -258,6 +266,11 @@ public:
             if (World.SupportsFirstPerson())
                 for (const TCHAR* Cap : {TEXT("first_person"), TEXT("steer")})
                     Caps.Add(MakeShared<FJsonValueString>(Cap));
+            if (FHands::IsAvailable())
+            {
+                Caps.Add(MakeShared<FJsonValueString>(TEXT("keys")));
+                FHands::Describe(*Info);
+            }
             if (Video && Video->IsBound())
                 Caps.Add(MakeShared<FJsonValueString>(TEXT("frame")));
             if (Audio && Audio->IsBound())
@@ -353,7 +366,12 @@ public:
             if (Driver != EDriver::Agent || Lease != Credential)
                 return Error(TEXT("stale_lease"));
             // The journal holds buttons, not view motion. Refuse rather than record a tape that cannot replay.
-            if (!World.SupportsFirstPerson() || (Lab && Lab->IsRecording()))
+            // Without a first-person view there is nothing to turn, but every game has keys.
+            const bool bKeys = Args.HasField(TEXT("hold"));
+            const bool bOnlyKeys = bKeys && !Args.HasField(TEXT("move")) && !Args.HasField(TEXT("turn")) &&
+                                   !Args.HasField(TEXT("pitch")) && !Args.HasField(TEXT("face"));
+            if ((!World.SupportsFirstPerson() && !bOnlyKeys) || (bKeys && !FHands::IsAvailable()) ||
+                (Lab && Lab->IsRecording()))
                 return Error(TEXT("unsupported"));
             const auto Snapshot = World.Observe();
             if (World.IsInputBlocked() || FSteer::InMenu(*Snapshot))
@@ -383,6 +401,7 @@ public:
             {
                 Steer.Stop();
                 World.Cancel();
+                Hands.LetGo();
                 Event.Kind = TEXT("cancelled");
             }
             else
@@ -390,6 +409,17 @@ public:
                 if (!Args.TryGetStringField(TEXT("action"), Action))
                     return Error(TEXT("invalid_arguments"));
                 Args.TryGetStringField(TEXT("target"), Target);
+                if (Action == TEXT("press") && !Mechanics.Has(Action))
+                {
+                    // Not in the journal, so a tape could not replay it.
+                    if (!FHands::IsAvailable() || (Lab && Lab->IsRecording()))
+                        return Error(TEXT("unsupported"));
+                    if (const FString Reason = Hands.Press(Target); !Reason.IsEmpty())
+                        return Error(Reason, Stamp());
+                    auto Receipt = Stamp();
+                    Receipt->SetStringField(TEXT("kind"), TEXT("pressing"));
+                    return Success(Receipt);
+                }
                 Event = Mechanics.Invoke(World, Action, Target);
                 // An action that takes time takes the controls. A shot or a door does not interrupt walking.
                 if (Event.Kind == TEXT("started"))
@@ -410,6 +440,8 @@ public:
 
     void Advance(double DeltaSeconds, uint8 Local, bool bHandBack, bool bNativeInput)
     {
+        if (Hands.IsTouching() && !(bNativeInput = Hands.SeesPerson()))
+            Local = 0; // The game saw our own keys. Only the real devices know who else is there.
         if (bHandBack && Channel.IsReady())
         {
             Handoff(EDriver::Agent);

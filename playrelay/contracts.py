@@ -8,6 +8,43 @@ FAILURES = frozenset(
 )
 
 
+_KEYS = {
+    "name": "press",
+    "permission": "player",
+    "target": True,
+    "target_kind": "key",
+    "completion": "pressed",
+}
+
+# A refusal is the game's answer to one attempt. These say that the order itself is wrong, or that nobody
+# knows what became of it. Trying those again could do something twice.
+_FINAL = frozenset(
+    (
+        "ambiguous_target",
+        "disconnected",
+        "forbidden",
+        "game_timeout",
+        "incompatible_version",
+        "no_game",
+        "reserved_key",
+        "stale_attachment",
+        "stale_lease",
+        "timeout",
+        "too_large",
+        "unauthorized",
+        "unavailable",
+        "unknown_action",
+        "unknown_key",
+        "unsupported",
+    )
+)
+
+
+def may_change(code):
+    """Could the same order be accepted a moment later?"""
+    return code not in _FINAL and not code.startswith("invalid_")
+
+
 def actions(description):
     legal = {}
     for spec in description["actions"]:
@@ -49,6 +86,8 @@ def actions(description):
         ):
             raise RelayError("invalid_contract")
         legal[name] = spec
+    if "keys" in description.get("capabilities", ()):
+        legal.setdefault("press", _KEYS)  # A game's own action of that name comes first.
     return legal
 
 
@@ -86,7 +125,7 @@ def recalled(view):
 
 
 def authorize(spec, step, view):
-    if "target" not in step or spec.get("target_kind") == "choice":
+    if "target" not in step or spec.get("target_kind") in ("choice", "key"):
         return
     field = "routes" if spec.get("target_kind") == "route" else "entities"
     item = offered(view, field).get(step["target"])

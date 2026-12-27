@@ -6,7 +6,7 @@ public class Latch : ModuleRules
     {
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
         PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "InputCore" });
-        PrivateDependencyModuleNames.Add("NavigationSystem");
+        PrivateDependencyModuleNames.AddRange(new[] { "NavigationSystem", "Slate", "SlateCore" });
         bool Relay = Target.Configuration != UnrealTargetConfiguration.Shipping &&
                      Target.Configuration != UnrealTargetConfiguration.Test &&
                      System.IO.File.Exists(System.IO.Path.Combine(ModuleDirectory, "..", "..", "Plugins",

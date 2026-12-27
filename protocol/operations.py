@@ -35,7 +35,9 @@ _LAB = ("developer",)
 _DEBUG = ("inspector", "developer")
 _HANDS = ("human",)
 _PLAYER = ("player",)
-_INTENTS = _list(_object("action", action=_NAME, target=_NAME, until=_NAME), 32)
+_INTENTS = _list(
+    _object("action", action=_NAME, target=_NAME, until=_NAME, within_ms=_integer(1, 30000)), 32
+)
 _INTENTS["minItems"] = 1
 
 
@@ -67,7 +69,10 @@ _OPERATIONS = {
     "act": (
         _PLAYER,
         False,
-        "Issue one action. For uninterrupted chains use plan; cancel before replacing an active plan.",
+        "Issue one action. For uninterrupted chains use plan; cancel before replacing an active plan. With the keys "
+        "capability, action=press taps any key or button a player has, with its engine name as target, such as "
+        "SpaceBar, E or LeftMouseButton, also in menus and while you steer. describe lists known ones as controls; "
+        "a game may read more. Prefer a named action where the game offers one: it says whether it worked.",
         _object("lease action", lease=_NAME, action=_NAME, target=_NAME),
     ),
     "steer": (
@@ -80,6 +85,9 @@ _OPERATIONS = {
         "with a steered event, so ask for more than you need to think, and decide the next move while this one runs. "
         "stuck means you walked against something: look, then turn. see_ms waits that long, or until the move ends, "
         "before it returns the view, together with the picture if the game renders one. "
+        "hold keeps keys down meanwhile, for whatever this game has on them: sprint, crouch, aim, block, climb. It "
+        "takes engine key names such as LeftShift, replaces the keys held before, and [] lets go. All keys are "
+        "released when the move ends. "
         "Replaces a running plan; use pursue or plan to go somewhere and use it. Needs the steer capability.",
         _object(
             "lease ticks",
@@ -91,6 +99,7 @@ _OPERATIONS = {
                 "type": "string",
                 "enum": ["none", "forward", "back", "left", "right", "forward_left", "forward_right"],
             },
+            hold=_list(_NAME, 8, unique=True),
             ticks=_integer(1, 600),
             see_ms=_integer(0, 3000),
         ),
@@ -106,7 +115,10 @@ _OPERATIONS = {
         _PLAYER,
         False,
         "Queue up to 32 legal player actions. Returns immediately. Approach already waits for arrival. "
-        "Never add until to approach; other actions may use it to wait for a named event. Think ahead: append with the running plan ID and offset=its total step count. "
+        "Never add until to approach; other actions may use it to wait for a named event. For moves back to back, such "
+        "as one grapple after another, give each step within_ms: it then runs the moment the game accepts it, instead "
+        "of failing while the last move still runs or the target is not in view or reach yet. "
+        "Think ahead: append with the running plan ID and offset=its total step count. "
         "Use progress for outcomes. timeout_ms bounds each event wait. Handoff cancels the queue.",
         _object(
             "lease steps",

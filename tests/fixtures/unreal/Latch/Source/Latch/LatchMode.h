@@ -49,4 +49,9 @@ private:
     UPROPERTY()
     TObjectPtr<ALatchDoor> Guide;
     double SceneStart = -1, SceneEnd = 0;
+    void StartKeys();
+    void StopKeys();
+    void TickKeys(APlayerController& PC);
+    FDelegateHandle VaultHook;
+    double PersonAt = -1;
 };

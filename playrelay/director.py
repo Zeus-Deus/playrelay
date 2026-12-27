@@ -10,6 +10,8 @@ from playrelay import contracts
 from playrelay.wire import RelayError
 from protocol.operations import MAX_CURSOR, denial, explain
 
+_RETRY_S = 0.02  # Often enough to feel instant, without keeping the game busy.
+
 
 def _visible(view):
     return contracts.offered(view, "entities")
@@ -458,6 +460,7 @@ class Director:
             routes = contracts.offered(view, "routes")
             result = {
                 "actions": info["actions"],
+                **({"controls": info["controls"]} if "controls" in info else {}),
                 "routes": list(routes.values()),
                 "surroundings": view.get("surroundings", {}),
                 "obstacles": view.get("obstacles", []),
@@ -702,7 +705,11 @@ class Director:
     async def _run(self, plan, initial_tick, initial_seq):
         try:
             confirmed = None
+            patience: float | None = None  # Until when the current step may still be refused.
+            now = asyncio.get_running_loop().time
             while not plan.ended.is_set():
+                if patience is not None:
+                    await asyncio.sleep(_RETRY_S)  # Without the lock, so anyone can interrupt.
                 async with self._lock:
                     if plan.ended.is_set():
                         return
@@ -724,14 +731,22 @@ class Director:
                     step = plan.steps[index]
                     action = step["action"]
                     spec = contracts.validate_step(plan.legal, step)
-                    contracts.authorize(spec, step, view)
                     until = spec.get("completion", "arrived" if action == "approach" else step.get("until"))
                     if "until" in step or "completion" in spec or plan.roaming:
                         step["before_seq"] = view["seq"]
                     if plan.ended.is_set():
                         return
                     payload = {k: step[k] for k in ("action", "target") if k in step}
-                    receipt = await self._player("act", lease=plan.lease, **payload)
+                    if patience is None:
+                        patience = now() + step.get("within_ms", 0) / 1000
+                    try:
+                        contracts.authorize(spec, step, view)
+                        receipt = await self._player("act", lease=plan.lease, **payload)
+                    except RelayError as exc:
+                        if now() >= patience or not contracts.may_change(exc.code):
+                            raise
+                        continue
+                    patience = None
                     step["started"] = receipt["tick"]
                     if plan.completed:
                         step["gap_ticks"] = step["started"] - plan.steps[index - 1]["finished"]

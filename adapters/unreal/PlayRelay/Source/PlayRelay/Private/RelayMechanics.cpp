@@ -87,6 +87,12 @@ bool FMechanics::Remove(const FString& Id)
     return Plugins.RemoveAll([&](const FMechanic& M) { return M.Id == Id; }) != 0;
 }
 
+bool FMechanics::Has(const FString& Name) const
+{
+    return Plugins.ContainsByPredicate([&](const FMechanic& Plugin)
+        { return Plugin.Actions.ContainsByPredicate([&](const FAction& Action) { return Action.Name == Name; }); });
+}
+
 FEvent FMechanics::Invoke(IWorld& World, const FString& Name, const FString& Target) const
 {
     for (const FMechanic& Plugin : Plugins)
@@ -115,7 +121,7 @@ FObject FMechanics::Describe(const FString& Game, int32 Rate) const
 {
     auto Info = MakeShared<FJsonObject>();
     Info->SetStringField(TEXT("game"), Game);
-    Info->SetStringField(TEXT("adapter_release"), TEXT("0.8.1"));
+    Info->SetStringField(TEXT("adapter_release"), TEXT("0.9.0"));
     Info->SetStringField(TEXT("engine"), TEXT("Unreal ") + FEngineVersion::Current().ToString(EVersionComponent::Patch));
     Info->SetNumberField(TEXT("rate"), Rate);
     TArray<TSharedPtr<FJsonValue>> Actions;

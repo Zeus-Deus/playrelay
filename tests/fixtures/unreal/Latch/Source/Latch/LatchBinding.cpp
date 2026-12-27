@@ -126,6 +126,7 @@ void ALatchMode::TickBinding(float DeltaSeconds)
 
 void ALatchMode::EndPlay(const EEndPlayReason::Type Reason)
 {
+    StopKeys();
     Binding.Reset();
     Super::EndPlay(Reason);
 }

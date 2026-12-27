@@ -6,7 +6,11 @@ namespace PlayRelay
 {
 void FEvents::Append(int64 Tick, const FEvent& Event)
 {
-    if (!Event.Kind.IsEmpty())
+    // An agent may ask again until the game accepts. The same answer twice in a row is no news.
+    const FEvent& Before = Rows[(Last + Capacity - 1) % Capacity].Event;
+    const bool bRepeated = Event.Kind == TEXT("refused") && Before.Kind == Event.Kind &&
+                           Before.Target == Event.Target && Before.Reason == Event.Reason;
+    if (!Event.Kind.IsEmpty() && !bRepeated)
     {
         Rows[Last % Capacity] = {Tick, Event};
         ++Last;

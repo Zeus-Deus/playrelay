@@ -47,6 +47,7 @@ ALatchMode::ALatchMode()
 void ALatchMode::BeginPlay()
 {
     Super::BeginPlay();
+    StartKeys();
     auto* PC = GetWorld()->GetFirstPlayerController();
     APawn* Pawn = PC->GetPawn();
     if (auto* Floating = Cast<UFloatingPawnMovement>(Pawn->GetMovementComponent()))
@@ -149,6 +150,8 @@ void ALatchMode::Tick(float DeltaSeconds)
             PC->SetIgnoreLookInput(false);
         }
     }
+    if (PC)
+        TickKeys(*PC);
     if (Shutter && PC && PC->GetPawn() && PC->GetPawn()->GetActorLocation().X > Shutter->X - 350)
         DropShutter();
     if (PC && PC->WasInputKeyJustPressed(EKeys::E))

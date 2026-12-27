@@ -32,6 +32,8 @@ class SteerContract(unittest.TestCase):
         wish = {"lease": "a", "ticks": 60, "turn": -90, "move": "forward"}
         self.assertIsNone(denial("player", "steer", wish))
         self.assertIsNone(denial("player", "steer", {"lease": "a", "ticks": 1}))
+        self.assertIsNone(denial("player", "steer", {**wish, "hold": ["LeftShift", "SpaceBar"]}))
+        self.assertIsNone(denial("player", "steer", {**wish, "hold": []}))
         for role in ("spectator", "human", "inspector", "developer"):
             self.assertEqual(denial(role, "steer", wish), "forbidden")
         self.assertEqual(denial("player", "input", {"lease": "a", "keys": ["up"]}), "forbidden")
@@ -45,6 +47,9 @@ class SteerContract(unittest.TestCase):
             {"face": "gate"},
             {"keys": ["interact"]},
             {"see_ms": 3001},
+            {"hold": ["SpaceBar", "SpaceBar"]},
+            {"hold": ["not a key"]},
+            {"hold": [f"Key{n}" for n in range(9)]},
         ):
             self.assertEqual(denial("player", "steer", {**wish, **bad}), "invalid_arguments", bad)
 
@@ -63,6 +68,7 @@ class Playback(unittest.IsolatedAsyncioTestCase):
         self.event = asyncio.Event()
         self.rows = []
         self.lost = False
+        self.refusals = []
         self.entities = {"gate": False, "bell": False}
         self.steps = [{"action": "approach", "target": "gate"}, {"action": "interact", "target": "gate"}]
 
@@ -95,6 +101,9 @@ class Playback(unittest.IsolatedAsyncioTestCase):
             self.calls.append(op)
             return {"tick": self.tick, "seq": len(self.rows), "kind": "started"}
         self.calls.append(args["action"])
+        if self.refusals:
+            self.tick += 1
+            raise RelayError(self.refusals.pop(0))
         if args["action"] == "approach":
             self.goal = args["target"]
             self.start.set()
@@ -137,6 +146,71 @@ class Playback(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(info["completed"], 2)
         self.assertEqual(info["steps"][0]["finished"], info["steps"][1]["started"])
         self.assertNotIn("lease", info)
+
+    async def chain(self, **step):
+        """Two moves back to back. The game is not ready for the second one yet."""
+        steps = [{"action": "interact", "target": "gate"}, {"action": "interact", "target": "bell", **step}]
+        await self.director.call("player", "plan", {"lease": "a", "steps": steps})
+
+    async def test_a_chained_move_fires_as_soon_as_the_game_accepts_it(self):
+        self.refusals = ["out_of_range", "goal_busy", "no_mote"]
+        await self.director.call(
+            "player",
+            "plan",
+            {"lease": "a", "steps": [{"action": "interact", "target": "gate", "within_ms": 1000}]},
+        )
+        info = await self.result("done")
+        self.assertEqual(self.calls, ["interact"] * 4)
+        self.assertEqual(info["completed"], 1)
+
+    async def test_a_chained_move_waits_for_its_target_to_come_into_view(self):
+        bell = self.entities.pop("bell")
+        await self.chain(within_ms=1000)
+        await asyncio.sleep(0.1)
+        self.assertEqual(self.calls, ["interact"])
+        self.entities["bell"] = bell
+        await self.result("done")
+        self.assertEqual(self.calls, ["interact"] * 2)
+
+    async def test_a_chained_move_gives_up_in_time_and_says_why(self):
+        self.refusals = ["out_of_range"] * 1000
+        await self.director.call(
+            "player",
+            "plan",
+            {"lease": "a", "steps": [{"action": "interact", "target": "gate", "within_ms": 150}]},
+        )
+        info = await self.result("failed")
+        self.assertEqual(info["reason"], "out_of_range")
+        self.assertGreater(len(self.calls), 2)
+        self.assertEqual(self.calls[-1], "cancel")
+
+    async def test_without_it_a_refusal_still_ends_the_plan(self):
+        self.refusals = ["out_of_range"]
+        await self.director.call("player", "plan", {"lease": "a", "steps": self.steps[1:]})
+        info = await self.result("failed")
+        self.assertEqual((info["reason"], self.calls), ("out_of_range", ["interact", "cancel"]))
+
+    async def test_an_unknown_outcome_is_never_tried_again(self):
+        for code in ("timeout", "disconnected", "game_timeout", "invalid_response", "unknown_action"):
+            with self.subTest(code):
+                self.calls.clear()
+                self.refusals = [code]
+                step = {"action": "interact", "target": "gate", "within_ms": 1000}
+                await self.director.call("player", "plan", {"lease": "a", "steps": [step]})
+                info = await self.result("failed")
+                self.assertEqual((info["reason"], self.calls), (code, ["interact", "cancel"]))
+
+    async def test_a_waiting_move_can_be_steered_away_from_at_any_moment(self):
+        self.refusals = ["out_of_range"] * 1000
+        step = {"action": "interact", "target": "gate", "within_ms": 5000}
+        await self.director.call("player", "plan", {"lease": "a", "steps": [step]})
+        await asyncio.sleep(0.05)
+        await asyncio.wait_for(self.director.call("player", "steer", {"lease": "a", "ticks": 60}), 1)
+        info = await self.result("cancelled")
+        self.assertEqual(info["reason"], "steered")
+        tried = len(self.calls)
+        await asyncio.sleep(0.1)
+        self.assertEqual(len(self.calls), tried)
 
     async def test_steering_takes_over_a_running_plan_without_a_cancel(self):
         await self.begin()

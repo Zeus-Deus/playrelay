@@ -2,6 +2,7 @@
 
 #include "CoreGlobals.h"
 #include "PlayRelay.h"
+#include "RelayKeys.h"
 
 namespace PlayRelay
 {
@@ -200,6 +201,7 @@ class FSteer
     FString Face;
     FString Trouble;
     uint8 Move = 0;
+    TArray<FKey> Hold;
     int32 Left = 0;
     int32 LookIn = 0;
     int32 Missing = 0;
@@ -347,6 +349,8 @@ class FSteer
 
 public:
     bool IsRunning() const { return Left > 0; }
+    /** Keys to keep down during this wish. */
+    const TArray<FKey>& Keys() const { return Hold; }
     const FString& Problem() const { return Trouble; }
 
     static bool InMenu(const FJsonObject& Snapshot)
@@ -364,6 +368,7 @@ public:
         Face.Reset();
         Trouble.Reset();
         Move = 0;
+        Hold.Reset();
         Left = 0;
         Missing = 0;
         Mark.Reset();
@@ -401,12 +406,29 @@ public:
             (bFace && !Args.TryGetStringField(TEXT("face"), Name)) ||
             (bMove && (!Args.TryGetStringField(TEXT("move"), Way) || !Ways.Contains(Way))))
             return TEXT("invalid_arguments");
+        TArray<FKey> Wanted;
+        if (const TArray<TSharedPtr<FJsonValue>>* Names; Args.TryGetArrayField(TEXT("hold"), Names))
+        {
+            if (Names->Num() > FHands::MaxHeld)
+                return TEXT("invalid_arguments");
+            for (const auto& Value : *Names)
+            {
+                FKey Key;
+                FString Text;
+                Value->TryGetString(Text);
+                if (const FString Reason = FHands::Find(Text, Key); !Reason.IsEmpty())
+                    return Reason;
+                Wanted.AddUnique(Key);
+            }
+        }
         if ((bTurn || bPitch || bFace) && !View.bValid)
             return TEXT("no_view");
         double Bearing;
         const FJsonObject* Entity = bFace ? Find(Snapshot, Name) : nullptr;
         if (bFace && (!Entity || !Entity->TryGetNumberField(TEXT("bearing"), Bearing)))
             return TEXT("not_visible");
+        if (Args.HasField(TEXT("hold")))
+            Hold = MoveTemp(Wanted);
         Yaw.Forgive();
         Pitch.Forgive();
         Trouble.Reset();
@@ -527,7 +549,7 @@ public:
         const bool bTurning = Yaw.IsActive() || Pitch.IsActive();
         bSeen &= !bTurning;
         const bool bUnsure = !Face.IsEmpty() && !bSeen;
-        const bool bSettled = !Move && !bTurning && !bUnsure;
+        const bool bSettled = !Move && Hold.IsEmpty() && !bTurning && !bUnsure;
         --Left;
         if (Left <= 0 && bTurning && Grace-- > 0)
         {
@@ -537,6 +559,7 @@ public:
             Face.Reset();
             Missing = 0;
             Move = 0;
+            Hold.Reset();
             Left = 1;
         }
         if (Left <= 0 || bSettled)

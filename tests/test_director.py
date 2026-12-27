@@ -191,7 +191,14 @@ class Playback(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((info["reason"], self.calls), ("out_of_range", ["interact", "cancel"]))
 
     async def test_an_unknown_outcome_is_never_tried_again(self):
-        for code in ("timeout", "disconnected", "game_timeout", "invalid_response", "unknown_action"):
+        for code in (
+            "timeout",
+            "disconnected",
+            "game_timeout",
+            "invalid_response",
+            "unknown_action",
+            "interaction_denied",
+        ):
             with self.subTest(code):
                 self.calls.clear()
                 self.refusals = [code]
@@ -211,6 +218,22 @@ class Playback(unittest.IsolatedAsyncioTestCase):
         tried = len(self.calls)
         await asyncio.sleep(0.1)
         self.assertEqual(len(self.calls), tried)
+
+    async def test_keys_are_never_promised_by_a_game_that_ignores_them(self):
+        with self.assertRaises(RelayError) as error:
+            await self.director.call("player", "steer", {"lease": "a", "ticks": 60, "hold": ["LeftShift"]})
+        self.assertEqual((error.exception.code, self.calls), ("unsupported", []))
+
+    async def test_a_player_can_steer_while_the_queued_moves_go_on(self):
+        self.refusals = ["out_of_range"] * 3
+        step = {"action": "interact", "target": "gate", "within_ms": 2000}
+        await self.director.call("player", "plan", {"lease": "a", "steps": [step]})
+        wish = {"lease": "a", "ticks": 60, "move": "forward", "keep_plan": True}
+        await self.director.call("player", "steer", wish)
+        await self.result("done")
+        self.assertIn("steer", self.calls)
+        self.assertNotIn("cancel", self.calls)
+        self.assertEqual(denial("player", "steer", {**wish, "keep_plan": 1}), "invalid_arguments")
 
     async def test_steering_takes_over_a_running_plan_without_a_cancel(self):
         await self.begin()

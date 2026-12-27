@@ -3,9 +3,12 @@
 #include "Components/InputComponent.h"
 #include "Dom/JsonValue.h"
 #include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
 #include "Framework/Application/IInputProcessor.h"
 #include "Framework/Application/SlateApplication.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/InputSettings.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerInput.h"
@@ -23,6 +26,7 @@ namespace PlayRelay
 class FPerson final : public IInputProcessor
 {
     uint64 Last = 0;
+    TSet<FKey> Real;
 
     bool Heard()
     {
@@ -35,15 +39,24 @@ public:
     bool bOurs = false;
 
     bool IsActive() const { return Last && GFrameCounter - Last <= 2; }
+    bool Holds(const FKey& Key) const { return Real.Contains(Key); }
 
     virtual void Tick(const float, FSlateApplication&, TSharedRef<ICursor>) override {}
     virtual bool HandleKeyDownEvent(FSlateApplication&, const FKeyEvent& Event) override
     {
         // F8 hands back to the agent. Alt and Command are for switching windows.
         const FKey Key = Event.GetKey();
+        if (!bOurs)
+            Real.Add(Key);
         const bool bDesktop = Key == EKeys::F8 || Key == EKeys::LeftAlt || Key == EKeys::RightAlt ||
                               Key == EKeys::LeftCommand || Key == EKeys::RightCommand;
         return bDesktop ? false : Heard();
+    }
+    virtual bool HandleKeyUpEvent(FSlateApplication&, const FKeyEvent& Event) override
+    {
+        if (!bOurs)
+            Real.Remove(Event.GetKey());
+        return false;
     }
     virtual bool HandleAnalogInputEvent(FSlateApplication&, const FAnalogInputEvent& Event) override
     {
@@ -55,7 +68,16 @@ public:
         const auto View = Slate.GetGameViewport();
         return View && View->HasMouseCapture() && !Event.GetCursorDelta().IsNearlyZero() ? Heard() : false;
     }
-    virtual bool HandleMouseButtonDownEvent(FSlateApplication&, const FPointerEvent&) override { return Heard(); }
+    virtual bool HandleMouseButtonDownEvent(FSlateApplication&, const FPointerEvent& Event) override
+    {
+        Real.Add(Event.GetEffectingButton());
+        return Heard();
+    }
+    virtual bool HandleMouseButtonUpEvent(FSlateApplication&, const FPointerEvent& Event) override
+    {
+        Real.Remove(Event.GetEffectingButton());
+        return false;
+    }
     virtual bool HandleMouseWheelOrGestureEvent(FSlateApplication&, const FPointerEvent&, const FPointerEvent*) override
     {
         return Heard();
@@ -72,6 +94,24 @@ static APlayerController* LocalPlayer()
             if (auto* PC = GEngine->GetFirstLocalPlayerController(Context.World()); IsValid(PC) && PC->PlayerInput)
                 return PC;
     return nullptr;
+}
+
+FEvent FFeet::Step()
+{
+    const auto* PC = LocalPlayer();
+    const auto* Player = PC ? Cast<ACharacter>(PC->GetPawn()) : nullptr;
+    const auto* Legs = Player ? Player->GetCharacterMovement() : nullptr;
+    if (Legs && Legs->IsFalling())
+        ++Airborne;
+    else
+    {
+        // A step down the stairs is no jump.
+        const bool bLanded = Airborne > 6 && Legs && Legs->IsMovingOnGround();
+        Airborne = 0;
+        if (bLanded)
+            return {TEXT("landed"), {}, {}, TEXT("feet")};
+    }
+    return {};
 }
 
 /** The engine's own gameplay debugger listens next to the game and shows what no player may see. */
@@ -104,6 +144,12 @@ static bool MenuHasFocus()
     return false;
 }
 
+/** The game takes no input now, unless a widget does. */
+static bool IsDeaf()
+{
+    return GEngine && GEngine->GameViewport && GEngine->GameViewport->IgnoreInput();
+}
+
 FHands::~FHands()
 {
     LetGo();
@@ -111,14 +157,16 @@ FHands::~FHands()
         FSlateApplication::Get().UnregisterInputPreProcessor(Person);
 }
 
-bool FHands::IsAvailable() { return FSlateApplication::IsInitialized(); }
+bool FHands::IsAvailable() { return FSlateApplication::IsInitialized() && LocalPlayer(); }
 
 bool FHands::SeesPerson() const { return Person && Person->IsActive(); }
 
 FString FHands::Find(const FString& Name, FKey& Key)
 {
+    if (!IsRelayId(Name))
+        return TEXT("unknown_key");
     Key = FKey(*Name);
-    if (!IsRelayId(Name) || !Key.IsValid() || Key == EKeys::AnyKey || Key.IsAnalog() || Key.IsTouch() || Key.IsGesture())
+    if (!Key.IsValid() || Key == EKeys::AnyKey || Key.IsAnalog() || Key.IsTouch() || Key.IsGesture())
         return TEXT("unknown_key");
     // The console is no player's tool. F7 and F8 pass the seat between people and agents.
     const bool bReserved = Key == EKeys::F7 || Key == EKeys::F8 || Key == EKeys::LeftCommand ||
@@ -135,6 +183,8 @@ FString FHands::Press(const FString& Name)
         return TEXT("no_player");
     if (Down.Contains(Key))
         return TEXT("already_held");
+    if (IsDeaf() && (Key.IsMouseButton() || !MenuHasFocus()))
+        return TEXT("input_blocked");
     Taps.Add({Key, Name, 0, GFrameCounter});
     Sync();
     return {};
@@ -152,6 +202,7 @@ FEvent FHands::Step()
 {
     if (Down.IsEmpty() && Held.IsEmpty() && Taps.IsEmpty())
         return {};
+    Recover();
     FEvent Done;
     // Long enough for a game that looks once per frame, and for one that looks at a fixed rate.
     for (int32 Index = 0; Index < Taps.Num(); ++Index)
@@ -164,6 +215,18 @@ FEvent FHands::Step()
     }
     Sync();
     return Done;
+}
+
+/** The engine drops every key when its window loses the focus. The agent still holds his. */
+void FHands::Recover()
+{
+    const auto* PC = Keyboard.Get();
+    if (!PC || !PC->PlayerInput)
+        return;
+    for (const FKey& Key : Held)
+        if (Down.Contains(Key) && !InMenu.Contains(Key) && GFrameCounter > SentAt.FindRef(Key) + 10 &&
+            !PC->PlayerInput->IsPressed(Key))
+            Down.Remove(Key); // Sync presses it again.
 }
 
 void FHands::LetGo()
@@ -203,6 +266,9 @@ void FHands::Send(const FKey& Key, bool bDown)
     auto* PC = Keyboard.Get();
     if (!PC || !PC->PlayerInput || !FSlateApplication::IsInitialized())
         return;
+    const bool bMenu = bDown ? !Key.IsMouseButton() && MenuHasFocus() : InMenu.Contains(Key);
+    if (bDown && !bMenu && IsDeaf())
+        return; // Tried again on the next step.
     auto& Slate = FSlateApplication::Get();
     if (!Person)
     {
@@ -213,7 +279,10 @@ void FHands::Send(const FKey& Key, bool bDown)
         Down.Add(Key);
     else
         Down.Remove(Key);
+    SentAt.Add(Key, GFrameCounter);
     QuietFrom = GFrameCounter + 3;
+    if (!bDown && Person->Holds(Key))
+        return; // A person took over with a finger on the same key.
 
     // Development builds bind keys such as F1 to engine commands. Those are not part of the game.
     TStrongObjectPtr<UPlayerInput> Input(PC->PlayerInput);
@@ -225,9 +294,7 @@ void FHands::Send(const FKey& Key, bool bDown)
         Swap(Commands, Input->DebugExecBindings);
         Person->bOurs = false;
     };
-    // A key goes up where it went down, also when it closed the menu.
-    const bool bMenu = bDown ? !Key.IsMouseButton() && MenuHasFocus() : InMenu.Contains(Key);
-    if (bMenu)
+    if (bMenu) // A key goes up where it went down, also when it closed the menu.
     {
         const uint32 *Code = nullptr, *Char = nullptr;
         FInputKeyManager::Get().GetCodesFromKey(Key, Code, Char);

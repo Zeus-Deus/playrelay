@@ -96,6 +96,7 @@ public:
     FHumanInput Human;
     FSteer Steer;
     FHands Hands;
+    FFeet Feet;
     uint16 PendingAux = 0;
     double Expires = 0;
     bool bWaitForRelease = false;
@@ -164,6 +165,7 @@ public:
         Events.Append(Tick, World.Step(Input));
         Events.Append(Tick, Steered);
         Events.Append(Tick, Hands.Step());
+        Events.Append(Tick, Feet.Step());
         if (Lab)
             Lab->OnStep(Input);
         Pending = 0;

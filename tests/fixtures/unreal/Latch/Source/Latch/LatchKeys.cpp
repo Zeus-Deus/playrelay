@@ -72,6 +72,8 @@ void ALatchMode::TickKeys(APlayerController& PC)
 {
     if (PC.WasInputKeyJustPressed(EKeys::F1))
         UE_LOG(LogTemp, Display, TEXT("Latch: F1 with view mode %d"), GEngine->GameViewport->ViewModeIndex);
+    if (PC.WasInputKeyJustPressed(EKeys::K))
+        PC.FlushPressedKeys(); // What the engine does when its window loses the focus.
     if (PC.WasInputKeyJustPressed(EKeys::M))
     {
         auto Menu = SNew(SLatchMenu);

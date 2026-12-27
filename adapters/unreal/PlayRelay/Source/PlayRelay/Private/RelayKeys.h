@@ -7,6 +7,15 @@ namespace PlayRelay
 {
 class FPerson;
 
+/** Notices when the player is back on the ground, so that a next move can start right then. */
+class FFeet
+{
+    int32 Airborne = 0;
+
+public:
+    FEvent Step();
+};
+
 /**
  * The agent's fingers on the game's own keys and buttons. Everything a player can press, nothing a player can't:
  * no console, no engine debug bindings, no seat controls. Works for any game with a local player controller.
@@ -45,12 +54,14 @@ private:
         uint64 Frame;
     };
     TArray<FKey> Held, Down, InMenu;
+    TMap<FKey, uint64> SentAt;
     TArray<FTap> Taps;
     TWeakObjectPtr<class APlayerController> Keyboard;
     TSharedPtr<FPerson> Person;
     uint64 QuietFrom = 0;
 
     void Sync();
+    void Recover();
     void Send(const FKey& Key, bool bDown);
 };
 }

@@ -71,7 +71,7 @@ _OPERATIONS = {
         False,
         "Issue one action. For uninterrupted chains use plan; cancel before replacing an active plan. With the keys "
         "capability, action=press taps any key or button a player has, with its engine name as target, such as "
-        "SpaceBar, E or LeftMouseButton, also in menus and while you steer. describe lists known ones as controls; "
+        "SpaceBar, E or LeftMouseButton, also while you steer. In menus use keys, not clicks. describe lists known ones as controls; "
         "a game may read more. Prefer a named action where the game offers one: it says whether it worked.",
         _object("lease action", lease=_NAME, action=_NAME, target=_NAME),
     ),
@@ -88,7 +88,8 @@ _OPERATIONS = {
         "hold keeps keys down meanwhile, for whatever this game has on them: sprint, crouch, aim, block, climb. It "
         "takes engine key names such as LeftShift, replaces the keys held before, and [] lets go. All keys are "
         "released when the move ends. "
-        "Replaces a running plan; use pursue or plan to go somewhere and use it. Needs the steer capability.",
+        "Replaces a running plan, unless keep_plan=true: then queued moves such as jumps or grapples go on while you "
+        "walk, look and hold keys. Use pursue or plan to go somewhere and use it. Needs the steer capability.",
         _object(
             "lease ticks",
             lease=_NAME,
@@ -102,6 +103,7 @@ _OPERATIONS = {
             hold=_list(_NAME, 8, unique=True),
             ticks=_integer(1, 600),
             see_ms=_integer(0, 3000),
+            keep_plan={"type": "boolean"},
         ),
     ),
     "discover": (
@@ -117,7 +119,8 @@ _OPERATIONS = {
         "Queue up to 32 legal player actions. Returns immediately. Approach already waits for arrival. "
         "Never add until to approach; other actions may use it to wait for a named event. For moves back to back, such "
         "as one grapple after another, give each step within_ms: it then runs the moment the game accepts it, instead "
-        "of failing while the last move still runs or the target is not in view or reach yet. "
+        "of failing while the last move still runs or the target is not in view or reach yet. until=landed waits for "
+        "the player's feet to touch the ground, so jump, land and jump again need no pause. "
         "Think ahead: append with the running plan ID and offset=its total step count. "
         "Use progress for outcomes. timeout_ms bounds each event wait. Handoff cancels the queue.",
         _object(
@@ -315,6 +318,8 @@ def _problem(schema: dict, value: object, path: str = "") -> str:
         return "" if valid else f"{here}use 1 to 64 letters, digits or _ . : -"
     if "enum" in schema:
         return "" if value in schema["enum"] else f"{here}use one of {', '.join(schema['enum'])}"
+    if schema["type"] == "boolean":
+        return "" if type(value) is bool else f"{here}use true or false"
     if schema["type"] == "integer":
         low, high = schema["minimum"], schema["maximum"]
         return (

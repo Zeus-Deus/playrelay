@@ -281,7 +281,10 @@ def keys(game):
     walk = pace(hand, "left")
     sprint = pace(hand, "right", hold=["LeftShift"])
     kept = pace(hand, "left")  # Not named, so still held.
-    again = pace(hand, "right", hold=[])
+    press("K")
+    flushed = pace(hand, "right")
+    require(abs(flushed - 600) < 30, f"a key was lost with the focus: {flushed}")
+    again = pace(hand, "left", hold=[])
     require(abs(walk - 360) < 20 and abs(sprint - 600) < 30, (walk, sprint))
     require(abs(kept - 600) < 30 and abs(again - 360) < 20, (kept, again))
 
@@ -324,11 +327,14 @@ def keys(game):
     ):
         refused(code, lambda key=key: client.call("act", lease=hand.lease, action="press", target=key))
         refused(code, lambda key=key: hand.steer(ticks=5, hold=[key]))
-    plan = client.call(
-        "plan", lease=hand.lease, steps=[{"action": "press", "target": k} for k in ("One", "One", "Two")]
-    )
-    done = client.call("progress", id=plan["id"], timeout_ms=5000)
+    time.sleep(1.2)  # Down again from the jump above.
+    steps = [{"action": "press", "target": k} for k in ("One", "One", "Two")]
+    steps += [{"action": "press", "target": "SpaceBar", "until": "landed"}] * 3
+    plan = client.call("plan", lease=hand.lease, steps=steps)
+    done = client.call("progress", id=plan["id"], timeout_ms=9000)
     require(done["state"] == "done", done)
+    hops = [s["finished"] - s["started"] for s in done["steps"][3:]]
+    require(min(hops) > 25, f"did not wait for the ground: {hops}")
     require(client.call("observe")["driver"] == "agent", "lost the seat")
     log = (game.out / "engine.log").read_text()
     require("Latch: F1 with view mode 3" in log, "F1 ran an engine command or never arrived")
@@ -337,6 +343,7 @@ def keys(game):
         "walk": walk,
         "sprint": sprint,
         "jump": round(peak - ground),
+        "ticks_per_jump": hops,
         "controls": game.info["controls"][:4],
     }
 
@@ -406,8 +413,9 @@ def main():
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--startup", type=int, default=120)
     parser.add_argument("--case", choices=CASES, default="steady")
+    parser.add_argument("--render", action="store_true", help="render offscreen instead of NullRHI")
     options = parser.parse_args()
-    options.render = options.window = options.course = False
+    options.window = options.course = False
     play, extra = CASES[options.case]
     flags = [
         "-PlayRelayAuto",

@@ -10,7 +10,7 @@ from playrelay import contracts
 from playrelay.wire import RelayError
 from protocol.operations import MAX_CURSOR, denial, explain
 
-_RETRY_S = 0.02  # Often enough to feel instant, without keeping the game busy.
+_RETRY_S = 0.03  # Often enough to feel instant. Each try reads the scene, so not every frame.
 
 
 def _visible(view):
@@ -355,6 +355,7 @@ class Director:
         self._survey = _Survey()
         self._generation = None
         self._closed = False
+        self._keys = False  # Whether the game has said that it takes keys.
         self._wish = 0  # Counts accepted steers, so one call never reports the end of another.
 
     def interrupt(self, reason="handoff"):
@@ -529,10 +530,14 @@ class Director:
                 return reply
             if op == "steer":
                 # Taking the controls back is a decision, not a conflict. The game keeps its momentum.
-                wish = {key: value for key, value in args.items() if key != "see_ms"}
+                if args.get("hold") and not self._keys:
+                    self._keys = "keys" in (await self._player("describe")).get("capabilities", ())
+                    if not self._keys:
+                        raise RelayError("unsupported", "This game does not take keys.")
+                wish = {key: value for key, value in args.items() if key not in ("see_ms", "keep_plan")}
                 reply = await self._player("steer", **wish)
                 self._wish += 1
-                if current and not current.ended.is_set():
+                if current and not current.ended.is_set() and not args.get("keep_plan"):
                     current.finish("cancelled", "steered")
                 return reply
             if "append" in args:
@@ -731,7 +736,12 @@ class Director:
                     step = plan.steps[index]
                     action = step["action"]
                     spec = contracts.validate_step(plan.legal, step)
-                    until = spec.get("completion", "arrived" if action == "approach" else step.get("until"))
+                    if spec.get("target_kind") == "key":
+                        until = step.get("until", "pressed")
+                    else:
+                        until = spec.get(
+                            "completion", "arrived" if action == "approach" else step.get("until")
+                        )
                     if "until" in step or "completion" in spec or plan.roaming:
                         step["before_seq"] = view["seq"]
                     if plan.ended.is_set():

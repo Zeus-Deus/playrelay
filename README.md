@@ -2,7 +2,7 @@
 
 Let an agent play your game, watch what it does, and take over when you want.
 
-PlayRelay connects an MCP client to a **development build**. The agent can ask to approach a gate by name. The game steers every tick, checks the rules and reports when the player arrives. It can also look at the picture, turn and walk freely, and change its mind mid-step. No timed key presses are needed.
+PlayRelay connects an MCP client to a **development build**. The agent can ask to approach a gate by name. The game steers every tick, checks the rules and reports when the player arrives. It can also look at the picture, turn and walk freely, and change its mind mid-step. In Unreal games it can use every key a player has. No timed key presses are needed.
 
 ## Set up Hermes
 
@@ -95,6 +95,7 @@ Tested on Linux with Unreal 5.9.0, Godot 4.8 and Bevy 0.20.1. The managed player
 | Handle a frozen picture | [Recovery](integration/picture_loss.py) | Stop movement, keep the same turn briefly and require fresh input after recovery. |
 | Explore changing routes | [Perception](integration/perception.py) | Spatial observations and bounded replanning at each stop. |
 | Keep moving during inference | [Queue and handoff](integration/continuity.py) · [Rolling refill](integration/lookahead.py) | The game executes while a client thinks ahead. A depleted queue stops safely. |
+| Use every key, chain moves | [Keys and back-to-back moves](docs/continuous-play.md#use-every-key) · [Test](tests/fixtures/unreal/steer.py) | Unreal only. Tap or hold any key while moving, also in menus. No mouse pointer. |
 | Separate control and video | [Media](docs/media.md) | Unreal transport and compatibility limits. |
 | Interrupt and resume | [Local keyboard](integration/native.py) · [MCP + browser](integration/control.py) | Takeover cancels motion, held keys expire, old commands fail. A spectator gets no steering lease. |
 | Explain a refusal | [Diagnostics](integration/diagnostics.py) | Compare player feedback with the inspector's event route and rolling timing samples. |

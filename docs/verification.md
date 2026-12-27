@@ -2,6 +2,14 @@
 
 These are local results on Linux x86-64, not hosted CI results. Run the [build steps](running.md) first. Use a new private `RUN` directory for each batch. Run the native keyboard check in a private desktop, not against another person's active window.
 
+## Every key and chained moves · 0.9.0
+
+- `tests/fixtures/unreal/steer.py --case keys` in a headless Unreal 5.9.0 game: 362 cm/s walking, 606 with Shift held, 362 after letting go. Jump, crouch and number keys while moving, three jumps in one plan, and a widget menu operated by keys. Keys came up at the end of a move and on cancel. A key lost with the window focus was pressed again. Engine shortcuts, console and debugger stayed out of reach.
+- `--case person`: a key sent through the engine's normal input path took the seat while the agent was sprinting, and the agent's Shift came up.
+- `--case vault`: four leaps that the game only accepts from the ground. Each started 2 to 3 ticks after landing. The same plan without `within_ms` failed at the second leap.
+- A private copy of a large Unreal game, headless: four grapples over a gorge as one plan with `until: "landed"` took 14.3 seconds, three times out of three. The project's own script, which looks and waits between grapples, took 20.6. The next throw came 0.3 seconds after landing instead of 2.2. Throwing again in mid-air worked for all four but usually fell short of the last landing, which is that game's design.
+- Not tested: a physical keyboard next to an agent holding keys, gamepad buttons, Windows and macOS.
+
 ## Forgotten games and sharper clips · 0.8.1
 
 - `python -B -m integration.unused "$LATCH" --runtime "$UE" --out "$RUN"` left a rendered Unreal 5.9.0 game open in a private queue with one slot and a 60-second limit. It stayed open for 95 unused seconds while nobody waited. When another job queued, the game closed cleanly, the job started after 50 seconds, and the chat's next status said why. The default limit of 30 minutes was not waited out.

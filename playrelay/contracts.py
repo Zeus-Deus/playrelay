@@ -8,13 +8,7 @@ FAILURES = frozenset(
 )
 
 
-_KEYS = {
-    "name": "press",
-    "permission": "player",
-    "target": True,
-    "target_kind": "key",
-    "completion": "pressed",
-}
+_KEYS = {"name": "press", "permission": "player", "target": True, "target_kind": "key"}
 
 # A refusal is the game's answer to one attempt. These say that the order itself is wrong, or that nobody
 # knows what became of it. Trying those again could do something twice.
@@ -25,6 +19,7 @@ _FINAL = frozenset(
         "forbidden",
         "game_timeout",
         "incompatible_version",
+        "interaction_denied",  # The game's own handler ran and said no, perhaps with a sound or a price.
         "no_game",
         "reserved_key",
         "stale_attachment",

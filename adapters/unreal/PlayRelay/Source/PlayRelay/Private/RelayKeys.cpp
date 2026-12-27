@@ -224,7 +224,7 @@ void FHands::Recover()
     if (!PC || !PC->PlayerInput)
         return;
     for (const FKey& Key : Held)
-        if (Down.Contains(Key) && !InMenu.Contains(Key) && GFrameCounter > SentAt.FindRef(Key) + 10 &&
+        if (Down.Contains(Key) && !InMenu.Contains(Key) && GFrameCounter > SentAt.FindRef(Key) + 3 &&
             !PC->PlayerInput->IsPressed(Key))
             Down.Remove(Key); // Sync presses it again.
 }

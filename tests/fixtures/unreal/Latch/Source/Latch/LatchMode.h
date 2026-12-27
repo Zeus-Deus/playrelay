@@ -53,5 +53,5 @@ private:
     void StopKeys();
     void TickKeys(APlayerController& PC);
     FDelegateHandle VaultHook;
-    double PersonAt = -1;
+    double PersonAt = -1, PersonSeen = 0;
 };

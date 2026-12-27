@@ -237,18 +237,32 @@ def scene(game):
     return {"interrupted": True, "turn_after": hand.turn(90)}
 
 
+MIDDLE = 480  # Latch walks at 360 and sprints at 600. A stuttering game is not measured to the percent.
+
+
 def speed(a, b):
     way = math.dist(*((v["self"]["x"], v["self"]["y"]) for v in (a, b)))
     return round(way / (b["tick"] - a["tick"]) * 60)
 
 
+def later(client, tick):
+    """The view at a moment of game time. A busy computer runs behind the clock."""
+    deadline = time.monotonic() + 30
+    while (view := client.call("observe"))["tick"] < tick:
+        require(time.monotonic() < deadline, "the game stands still")
+        time.sleep(0.01)
+    return view
+
+
+def rest(client, ticks):
+    return later(client, client.call("observe")["tick"] + ticks)
+
+
 def pace(hand, way, **wish):
     """Ground covered per second of game time, once up to speed."""
-    hand.steer(ticks=200, move=way, **wish)
-    time.sleep(0.6)
-    a = hand.client.call("observe")
-    time.sleep(0.8)
-    b = hand.client.call("observe")
+    start = hand.steer(ticks=200, move=way, **wish)["tick"]
+    a = later(hand.client, start + 50)
+    b = later(hand.client, start + 90)
     require(a["driver"] == b["driver"] == "agent", "our own key looked like a person")
     return speed(a, b)
 
@@ -283,17 +297,19 @@ def keys(game):
     kept = pace(hand, "left")  # Not named, so still held.
     press("K")
     flushed = pace(hand, "right")
-    require(abs(flushed - 600) < 30, f"a key was lost with the focus: {flushed}")
+    require(flushed > MIDDLE, f"a key was lost with the focus: {flushed}")
     again = pace(hand, "left", hold=[])
-    require(abs(walk - 360) < 20 and abs(sprint - 600) < 30, (walk, sprint))
-    require(abs(kept - 600) < 30 and abs(again - 360) < 20, (kept, again))
+    require(walk < MIDDLE < sprint, (walk, sprint))
+    require(again < MIDDLE < kept, (kept, again))
 
     ground = hand.me()["z"]
     before = hand.me()
     hand.steer(ticks=120, move="back", turn=30)
     press("SpaceBar")
-    peak = max(hand.me()["z"] for _ in range(60) if not time.sleep(0.01))
-    after = hand.me()
+    start, peak = client.call("observe"), ground
+    while (view := client.call("observe"))["tick"] < start["tick"] + 36:
+        peak = max(peak, view["self"]["z"])
+    after = view["self"]
     require(peak > ground + 30, (ground, peak))
     require(
         abs(wrap(after["yaw"] - before["yaw"])) > 10 and before["x"] != after["x"],
@@ -302,15 +318,16 @@ def keys(game):
 
     hand.ending(hand.steer(ticks=90))
     receipt = hand.steer(ticks=60, hold=["LeftControl"])  # Keys alone. Nothing to turn or walk.
-    time.sleep(0.4)
+    rest(client, 24)
     require(hand.me()["crouched"], "not crouched")
     require(hand.ending(receipt)["reason"] in ("time", "done"), "wrong end")
-    time.sleep(0.3)
+    rest(client, 18)
     require(not hand.me()["crouched"], "still crouched after the wish ended")
     hand.steer(ticks=600, hold=["LeftControl"])
-    time.sleep(0.4)
+    rest(client, 24)
+    require(hand.me()["crouched"], "not crouched again")
     client.call("cancel", lease=hand.lease)
-    time.sleep(0.3)
+    rest(client, 18)
     require(not hand.me()["crouched"], "cancel kept a key down")
 
     press("F1")
@@ -327,11 +344,11 @@ def keys(game):
     ):
         refused(code, lambda key=key: client.call("act", lease=hand.lease, action="press", target=key))
         refused(code, lambda key=key: hand.steer(ticks=5, hold=[key]))
-    time.sleep(1.2)  # Down again from the jump above.
+    rest(client, 72)  # Down again from the jump above.
     steps = [{"action": "press", "target": k} for k in ("One", "One", "Two")]
     steps += [{"action": "press", "target": "SpaceBar", "until": "landed"}] * 3
     plan = client.call("plan", lease=hand.lease, steps=steps)
-    done = client.call("progress", id=plan["id"], timeout_ms=9000)
+    done = client.call("progress", id=plan["id"], timeout_ms=30000)
     require(done["state"] == "done", done)
     hops = [s["finished"] - s["started"] for s in done["steps"][3:]]
     require(min(hops) > 25, f"did not wait for the ground: {hops}")
@@ -352,18 +369,18 @@ def person(game):
     """A real key ends the agent's turn at once, even while the agent holds keys, and its keys come up."""
     hand = Hand(game)
     hand.steer(ticks=600, move="left", hold=["LeftShift"])
-    deadline = time.monotonic() + 8
+    deadline = time.monotonic() + 30
     while (view := game.client("spectator").call("observe"))["driver"] == "agent":
         require(time.monotonic() < deadline, "the person was ignored")
         time.sleep(0.02)
-    time.sleep(0.5)
-    a = game.client("spectator").call("observe")
-    time.sleep(0.6)
-    b = game.client("spectator").call("observe")
-    walk = speed(a, b)
-    require(abs(walk - 360) < 20, f"the agent's sprint key stayed down: {walk}")
+    a = rest(game.client("spectator"), 30)
+    b = rest(game.client("spectator"), 60)
+    log = (game.out / "engine.log").read_text()
+    after = [line for line in log.splitlines() if "Latch: after the person" in line]
+    require(after and "W 1, Shift 0, top speed 360" in after[0], after)
+    require(speed(a, b) > 100, "the person does not walk")
     refused("stale_lease", lambda: hand.steer(ticks=5, hold=["LeftShift"]))
-    return {"driver": view["driver"], "speed_after": walk}
+    return {"driver": view["driver"], "speed_after": speed(a, b)}
 
 
 def vault(game):
@@ -371,9 +388,9 @@ def vault(game):
     client = game.client()
     lease = client.call("observe")["lease"]
     plan = client.call("plan", lease=lease, steps=[{"action": "vault"}] * 2)
-    failed = client.call("progress", id=plan["id"], timeout_ms=8000)
+    failed = client.call("progress", id=plan["id"], timeout_ms=30000)
     require((failed["state"], failed["reason"]) == ("failed", "airborne"), failed)
-    time.sleep(1.5)
+    rest(client, 90)
     seq = client.call("observe")["seq"]
     plan = client.call("plan", lease=lease, steps=[{"action": "vault", "within_ms": 5000}] * 4)
     ground, landed, high = client.call("observe")["self"]["z"], [], False

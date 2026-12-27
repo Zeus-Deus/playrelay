@@ -96,5 +96,14 @@ void ALatchMode::TickKeys(APlayerController& PC)
         if (!PC.IsInputKeyDown(EKeys::W)) // Without a picture the viewport has no size and passes nothing on.
             PC.InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::W, IE_Pressed, 1));
         UE_LOG(LogTemp, Display, TEXT("Latch: a person pressed W"));
+        PersonSeen = Now + .5;
+    }
+    if (PersonSeen > 0 && Now > PersonSeen)
+    {
+        PersonSeen = 0;
+        const auto* Walker = Cast<ALatchWalker>(PC.GetPawn());
+        UE_LOG(LogTemp, Display, TEXT("Latch: after the person, W %d, Shift %d, top speed %.0f, frame %.3f"),
+            PC.IsInputKeyDown(EKeys::W), PC.IsInputKeyDown(EKeys::LeftShift),
+            Walker ? Walker->GetCharacterMovement()->MaxWalkSpeed : 0, GetWorld()->GetDeltaSeconds());
     }
 }

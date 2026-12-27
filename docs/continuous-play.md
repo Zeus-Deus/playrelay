@@ -47,8 +47,8 @@ Queue moves that must follow each other in one plan. The next one starts without
 ```
 
 - `within_ms` (up to 30000) lets a step wait for its moment. While the game refuses it because the last move still runs, or the target is out of view or reach, the step is tried again about 30 times a second. Without it, a refusal ends the plan. A refusal from the game's own `interact` handler always ends it, because that handler has already run. Give a mechanic no side effects when it refuses.
-- `until: "landed"` waits until an Unreal character's feet are back on the ground. Leave it out to start the next move in mid-air. Which one is right depends on the game.
-- `keep_plan=true` on `relay_steer` lets you walk, look and hold keys while the plan goes on. Otherwise steering replaces the plan.
+- `until: "landed"` waits until an Unreal character's feet are back on the ground after a real jump or fall. A short hop or a landing in water never reports it, and the step then ends with `step_timeout`. Leave it out to start the next move in mid-air. Which one is right depends on the game.
+- `keep_plan=true` on `relay_steer` lets you walk, look and hold keys while the plan goes on. Otherwise steering replaces the plan. Don't use it during `approach`, which steers by itself. If the plan fails, everything stops, also the walk and the held keys.
 
 ## See the place
 

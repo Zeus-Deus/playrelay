@@ -219,6 +219,22 @@ class Playback(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0.1)
         self.assertEqual(len(self.calls), tried)
 
+    async def test_the_last_landing_does_not_count_for_the_next_leap(self):
+        accept = self.request
+
+        async def land_first(role, op, args):
+            if op == "act":  # The feet touch down between the look and the leap.
+                self.rows.append({"seq": len(self.rows) + 1, "kind": "landed", "tick": self.tick})
+            return await accept(role, op, args)
+
+        self.director.request = land_first
+        step = {"action": "interact", "target": "gate", "until": "landed"}
+        await self.director.call("player", "plan", {"lease": "a", "steps": [step]})
+        await asyncio.sleep(0.05)
+        self.assertEqual((await self.director.call("player", "progress", {}))["state"], "running")
+        self.emit("landed")
+        await self.result("done")
+
     async def test_keys_are_never_promised_by_a_game_that_ignores_them(self):
         with self.assertRaises(RelayError) as error:
             await self.director.call("player", "steer", {"lease": "a", "ticks": 60, "hold": ["LeftShift"]})

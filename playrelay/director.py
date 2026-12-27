@@ -591,7 +591,10 @@ class Director:
         deadline = asyncio.get_running_loop().time() + plan.timeout
         # A game may emit its own completion before the adapter's generic acknowledgement.
         immediate = (
-            "before_seq" in step and cursor > step["before_seq"] and receipt.get("kind") != "started"
+            "before_seq" in step
+            and cursor > step["before_seq"]
+            and receipt.get("kind") != "started"
+            and until != "landed"  # Whoever leaps comes down later. An earlier landing was another move's.
         )
         if immediate:
             cursor = step["before_seq"]

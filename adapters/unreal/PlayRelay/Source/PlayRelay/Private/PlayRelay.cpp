@@ -418,11 +418,14 @@ public:
                         return Error(TEXT("unsupported"));
                     if (const FString Reason = Hands.Press(Target); !Reason.IsEmpty())
                         return Error(Reason, Stamp());
+                    Feet = {}; // The next landing belongs to this move.
                     auto Receipt = Stamp();
                     Receipt->SetStringField(TEXT("kind"), TEXT("pressing"));
                     return Success(Receipt);
                 }
                 Event = Mechanics.Invoke(World, Action, Target);
+                if (Event.Reason.IsEmpty())
+                    Feet = {};
                 // An action that takes time takes the controls. A shot or a door does not interrupt walking.
                 if (Event.Kind == TEXT("started"))
                 {

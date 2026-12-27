@@ -89,7 +89,7 @@ _OPERATIONS = {
         "takes engine key names such as LeftShift, replaces the keys held before, and [] lets go. All keys are "
         "released when the move ends. "
         "Replaces a running plan, unless keep_plan=true: then queued moves such as jumps or grapples go on while you "
-        "walk, look and hold keys. Use pursue or plan to go somewhere and use it. Needs the steer capability.",
+        "walk, look and hold keys. Use pursue or plan to go somewhere and use it. Needs the steer capability; hold alone needs only keys.",
         _object(
             "lease ticks",
             lease=_NAME,
@@ -119,7 +119,7 @@ _OPERATIONS = {
         "Queue up to 32 legal player actions. Returns immediately. Approach already waits for arrival. "
         "Never add until to approach; other actions may use it to wait for a named event. For moves back to back, such "
         "as one grapple after another, give each step within_ms: it then runs the moment the game accepts it, instead "
-        "of failing while the last move still runs or the target is not in view or reach yet. until=landed waits for "
+        "of failing while the last move still runs or the target is not in view or reach yet. In Unreal games until=landed waits for "
         "the player's feet to touch the ground, so jump, land and jump again need no pause. "
         "Think ahead: append with the running plan ID and offset=its total step count. "
         "Use progress for outcomes. timeout_ms bounds each event wait. Handoff cancels the queue.",

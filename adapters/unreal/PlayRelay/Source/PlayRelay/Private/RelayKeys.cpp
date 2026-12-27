@@ -281,8 +281,11 @@ void FHands::Send(const FKey& Key, bool bDown)
         Down.Remove(Key);
     SentAt.Add(Key, GFrameCounter);
     QuietFrom = GFrameCounter + 3;
-    if (!bDown && Person->Holds(Key))
+    if (!bDown && Person->IsActive() && Person->Holds(Key))
+    {
+        InMenu.Remove(Key);
         return; // A person took over with a finger on the same key.
+    }
 
     // Development builds bind keys such as F1 to engine commands. Those are not part of the game.
     TStrongObjectPtr<UPlayerInput> Input(PC->PlayerInput);

@@ -41,8 +41,8 @@ A person at the game's own keyboard still takes over at once, also while the age
 Queue moves that must follow each other in one plan. The next one starts without a model in between:
 
 ```json
-[{"action": "grapple", "target": "knot_1", "until": "landed", "within_ms": 5000},
- {"action": "grapple", "target": "knot_2", "until": "landed", "within_ms": 5000},
+[{"action": "grapple", "target": "ring_1", "until": "landed", "within_ms": 5000},
+ {"action": "grapple", "target": "ring_2", "until": "landed", "within_ms": 5000},
  {"action": "press", "target": "SpaceBar"}]
 ```
 
